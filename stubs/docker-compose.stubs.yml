@@ -1,0 +1,10 @@
+# Mocks of the other teams, generated/written from the contracts.
+# Lets Team B work without the real issuer running.
+services:
+  issuer-stub:
+    image: wiremock/wiremock:3.9.1
+    command: ["--global-response-templating", "--verbose"]
+    ports:
+      - "9002:8080"
+    volumes:
+      - ./issuer:/home/wiremock

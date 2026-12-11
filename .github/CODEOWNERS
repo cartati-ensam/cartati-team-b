@@ -1,0 +1,5 @@
+# Team B owns everything in this repo, including its own CI/CD
+*   @cartati-ensam/team-b
+
+# CI/CD changes are also reviewed by the project manager (DevOps lead)
+/.github/workflows/   @cartati-ensam/team-b @SoufianeBenseddiq
