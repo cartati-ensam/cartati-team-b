@@ -5,6 +5,8 @@ WORKDIR /src
 COPY pom.xml .
 COPY services ./services
 RUN --mount=type=secret,id=maven_settings,target=/tmp/maven-settings.xml \
+    --mount=type=secret,id=maven_github_token,env=GITHUB_TOKEN \
+    --mount=type=secret,id=maven_github_actor,env=GITHUB_ACTOR \
     mvn -s /tmp/maven-settings.xml -B -q -pl services/switch-service -am -DskipTests package
 
 FROM eclipse-temurin:21-jre-alpine

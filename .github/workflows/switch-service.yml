@@ -102,6 +102,9 @@ jobs:
           push: ${{ github.event_name == 'push' }}
           secret-files: |
             maven_settings=${{ github.workspace }}/settings.xml
+          secret-envs: |
+            maven_github_token=GITHUB_TOKEN
+            maven_github_actor=GITHUB_ACTOR
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=switch-service
