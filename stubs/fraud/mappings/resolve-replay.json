@@ -1,0 +1,22 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/tokens/resolve",
+    "headers": {
+      "X-Test-Scenario": { "equalTo": "token-replay" }
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": { "Content-Type": "application/problem+json" },
+    "jsonBody": {
+      "type": "https://cartati/errors/cryptogram-replayed",
+      "title": "Cryptogram already used",
+      "status": 409,
+      "code": "CRYPTOGRAM_REPLAYED",
+      "transactionId": "{{jsonPath request.body '$.transactionId'}}"
+    },
+    "fixedDelayMilliseconds": 100
+  }
+}

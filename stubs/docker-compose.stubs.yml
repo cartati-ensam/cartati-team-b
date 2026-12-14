@@ -16,3 +16,12 @@ services:
       - "9003:8080"
     volumes:
       - ./fraud:/home/wiremock
+
+
+  token-stub:
+    image: wiremock/wiremock:3.9.1
+    command: [ "--global-response-templating" ]
+    ports:
+      - "9004:8080"
+    volumes:
+      - ./token:/home/wiremock
