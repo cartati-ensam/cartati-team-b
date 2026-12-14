@@ -1,0 +1,19 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/fraud/evaluate",
+    "headers": {
+      "X-Test-Scenario": { "equalTo": "fraud-deny" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "decision": "DENY",
+      "reason": "SUSPICION_FRAUDE"
+    },
+    "fixedDelayMilliseconds": 100
+  }
+}

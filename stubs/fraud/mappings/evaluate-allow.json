@@ -1,0 +1,16 @@
+{
+  "priority": 10,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/fraud/evaluate"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "decision": "ALLOW",
+      "reason": "NO_RULE_MATCH"
+    },
+    "fixedDelayMilliseconds": 100
+  }
+}

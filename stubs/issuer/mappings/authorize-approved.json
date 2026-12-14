@@ -1,7 +1,8 @@
 {
+  "priority": 10,
   "request": {
     "method": "POST",
-    "urlPath": "/api/v1/authorizations"
+    "urlPath": "/api/issuer/authorizations"
   },
   "response": {
     "status": 200,
