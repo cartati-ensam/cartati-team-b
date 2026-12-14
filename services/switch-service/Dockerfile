@@ -1,9 +1,11 @@
+# syntax=docker/dockerfile:1
 # Build context: repository root (so the parent pom is available)
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
 COPY services ./services
-RUN mvn -B -q -pl services/switch-service -am -DskipTests package
+RUN --mount=type=secret,id=maven_settings,target=/tmp/maven-settings.xml \
+    mvn -s /tmp/maven-settings.xml -B -q -pl services/switch-service -am -DskipTests package
 
 FROM eclipse-temurin:21-jre-alpine
 RUN addgroup -S app && adduser -S app -G app

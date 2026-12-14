@@ -39,13 +39,6 @@
         <contracts.base-url>https://raw.githubusercontent.com/cartati-ensam/cartati-platform/${contracts.version}/contracts</contracts.base-url>
     </properties>
 
-    <repositories>
-        <repository>
-            <id>github</id>
-            <url>https://maven.pkg.github.com/cartati-ensam/cartati-platform</url>
-        </repository>
-    </repositories>
-
     <dependencyManagement>
         <dependencies>
             <dependency>
