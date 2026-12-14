@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/api/issuer/authorizations/[^/]+"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "transactionId": "{{request.pathSegments.[3]}}",
+      "status": "AUTORISEE",
+      "authorizationCode": "A1B2C3",
+      "maskedPan": "497010******1234",
+      "respondedAt": "{{now}}"
+    },
+    "transformers": ["response-template"],
+    "fixedDelayMilliseconds": 100
+  }
+}

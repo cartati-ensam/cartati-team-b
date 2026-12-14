@@ -1,0 +1,22 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/issuer/authorizations",
+    "headers": {
+      "X-Test-Scenario": { "equalTo": "issuer-refuse-carte-inconnue" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "transactionId": "{{jsonPath request.body '$.transactionId'}}",
+      "status": "REFUSEE",
+      "refusalCode": "CARTE_INCONNUE",
+      "respondedAt": "{{now}}"
+    },
+    "transformers": ["response-template"],
+    "fixedDelayMilliseconds": 100
+  }
+}

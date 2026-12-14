@@ -1,0 +1,23 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/issuer/authorizations",
+    "headers": {
+      "X-Test-Scenario": { "equalTo": "issuer-slow" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "transactionId": "{{jsonPath request.body '$.transactionId'}}",
+      "status": "AUTORISEE",
+      "authorizationCode": "SLOW01",
+      "maskedPan": "497010******1234",
+      "respondedAt": "{{now}}"
+    },
+    "transformers": ["response-template"],
+    "fixedDelayMilliseconds": 3500
+  }
+}

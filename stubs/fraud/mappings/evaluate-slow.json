@@ -1,0 +1,19 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/fraud/evaluate",
+    "headers": {
+      "X-Test-Scenario": { "equalTo": "fraud-slow" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "decision": "ALLOW",
+      "reason": "SLOW_RESPONSE"
+    },
+    "fixedDelayMilliseconds": 3500
+  }
+}

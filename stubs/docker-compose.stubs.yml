@@ -3,8 +3,16 @@
 services:
   issuer-stub:
     image: wiremock/wiremock:3.9.1
-    command: ["--global-response-templating", "--verbose"]
+    command: ["--global-response-templating"]
     ports:
       - "9002:8080"
     volumes:
       - ./issuer:/home/wiremock
+
+  fraud-stub:
+    image: wiremock/wiremock:3.9.1
+    command: ["--global-response-templating"]
+    ports:
+      - "9003:8080"
+    volumes:
+      - ./fraud:/home/wiremock

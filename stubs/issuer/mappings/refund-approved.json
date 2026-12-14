@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/issuer/refunds"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "body": "{\n  \"refundId\": \"{{jsonPath request.body '$.refundId'}}\",\n  \"transactionId\": \"{{jsonPath request.body '$.transactionId'}}\",\n  \"status\": \"REMBOURSEE\",\n  \"amountMinor\": {{jsonPath request.body '$.amountMinor'}},\n  \"respondedAt\": \"{{now}}\"\n}",
+    "transformers": ["response-template"],
+    "fixedDelayMilliseconds": 100
+  }
+}
