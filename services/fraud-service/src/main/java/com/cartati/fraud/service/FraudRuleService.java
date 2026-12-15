@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.List;
 
 @Service
 public class FraudRuleService {
@@ -40,16 +41,31 @@ public class FraudRuleService {
     }
 
     private static void validateParams(RuleType type, Map<String, Object> params) {
-        if (type == RuleType.FREQUENCY) {
-            requirePositiveInt(params, "maxCount");
-            requirePositiveInt(params, "windowMinutes");
+        switch (type) {
+            case FREQUENCY -> {
+                requireInt(params, "maxCount", 1);
+                requireInt(params, "windowMinutes", 1);
+            }
+            case AMOUNT -> {
+                requireInt(params, "multiplier", 2);
+                requireInt(params, "minAmountCents", 0);
+            }
+            case COUNTRY -> requireCountries(params);
         }
-        // AMOUNT et COUNTRY : validation ajoutée avec CFL-97
     }
 
-    private static void requirePositiveInt(Map<String, Object> params, String name) {
-        if (!(params.get(name) instanceof Number n) || n.intValue() < 1) {
-            throw new InvalidRuleException("param " + name + " must be an integer >= 1");
+    private static void requireInt(Map<String, Object> params, String name, int min) {
+        if (!(params.get(name) instanceof Number n) || n.longValue() < min) {
+            throw new InvalidRuleException("param " + name + " must be an integer >= " + min);
+        }
+    }
+
+    private static void requireCountries(Map<String, Object> params) {
+        Object v = params.get("allowedCountries");
+        if (v == null) return;
+        if (!(v instanceof List<?> list)
+            || !list.stream().allMatch(c -> c instanceof String s && s.matches("[A-Z]{2}"))) {
+            throw new InvalidRuleException("param allowedCountries must be a list of ISO 3166-1 alpha-2 codes");
         }
     }
 
