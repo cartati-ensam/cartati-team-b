@@ -11,8 +11,9 @@
     "status": 200,
     "headers": { "Content-Type": "application/json" },
     "jsonBody": {
+      "transactionId": "{{jsonPath request.body '$.transactionId'}}",
       "decision": "DENY",
-      "reason": "SUSPICION_FRAUDE"
+      "reason": "FREQUENCY_EXCEEDED"
     },
     "fixedDelayMilliseconds": 100
   }

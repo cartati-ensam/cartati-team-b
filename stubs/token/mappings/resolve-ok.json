@@ -1,0 +1,17 @@
+{
+  "priority": 10,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/tokens/resolve"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "transactionId": "{{jsonPath request.body '$.transactionId'}}",
+      "pan": "4970100000001234",
+      "issuerId": "ISS01"
+    },
+    "fixedDelayMilliseconds": 100
+  }
+}

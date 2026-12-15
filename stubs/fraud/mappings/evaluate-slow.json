@@ -11,9 +11,10 @@
     "status": 200,
     "headers": { "Content-Type": "application/json" },
     "jsonBody": {
+      "transactionId": "{{jsonPath request.body '$.transactionId'}}",
       "decision": "ALLOW",
-      "reason": "SLOW_RESPONSE"
+      "reason": "NO_RULE_MATCH"
     },
-    "fixedDelayMilliseconds": 3500
+    "fixedDelayMilliseconds": 700
   }
 }

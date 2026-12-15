@@ -4,6 +4,7 @@ WireMock mappings for Team B's local tests:
 
 - `issuer/` imitates `issuer-auth-service` (port `9002`);
 - `fraud/` imitates `fraud-service` (port `9003`).
+- `token/` imitates `token-service` (port `9004`).
 
 ```bash
 docker compose -f stubs/docker-compose.stubs.yml up -d
@@ -26,3 +27,16 @@ The issuer paths follow the v2.1 namespace (`/api/issuer/...`). The public
 Team A → Switch contract remains under `/api/switch/...` (CFL-24).
 
 Keep them in sync with the contract version in `pom.xml` (`contracts.version`).
+
+The token stub exposes `POST /api/tokens/resolve`. It resolves a token to a PAN
+and issuer, and echoes the request's `transactionId` in the response (WireMock
+response templating is enabled in the compose file).
+
+| Scenario (`X-Test-Scenario`) | Status | Behaviour |
+|---|---|---|
+| *(absent)* | `200` | Default: PAN `4970100000001234`, issuer `ISS01`, after 100 ms |
+| `token-replay` | `409` | `application/problem+json`, code `CRYPTOGRAM_REPLAYED` |
+| `token-slow` | `200` | Same body as the default, delayed by 700 ms |
+
+The `token-slow` delay (700 ms) stays below the switch's 3-second timeout: it
+simulates a slow but successful resolution, not a timeout.
