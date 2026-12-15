@@ -1,6 +1,8 @@
 package com.cartati.fraud.service;
 
+import com.cartati.fraud.domain.Decision;
 import com.cartati.fraud.domain.FraudEvent;
+import com.cartati.fraud.repository.CardProfileRepository;
 import com.cartati.fraud.repository.FraudEventRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -9,13 +11,22 @@ import org.springframework.transaction.annotation.Transactional;
 public class FraudEventWriter {
 
     private final FraudEventRepository events;
+    private final CardProfileRepository profiles;
 
-    public FraudEventWriter(FraudEventRepository events) {
+    public FraudEventWriter(FraudEventRepository events, CardProfileRepository profiles) {
         this.events = events;
+        this.profiles = profiles;
     }
 
+    /** Événement + profil dans UNE transaction : si le doublon est rejeté, le profil n'est pas modifié. */
     @Transactional
     public FraudEvent save(FraudEvent event) {
-        return events.saveAndFlush(event);   // flush : la violation UNIQUE remonte ici
+        FraudEvent saved = events.saveAndFlush(event);       // la violation UNIQUE remonte ici
+        if (saved.getDecision() == Decision.ALLOW) {
+            Double avg = events.averageAllowedAmount(saved.getPanHash());
+            long avgCents = (avg == null) ? saved.getAmountCents() : Math.round(avg);
+            profiles.upsert(saved.getPanHash(), saved.getCountry(), avgCents);
+        }
+        return saved;
     }
 }
