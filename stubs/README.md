@@ -2,9 +2,9 @@
 
 WireMock mappings for Team B's local tests:
 
-- `issuer/` imitates `issuer-auth-service` (port `9002`);
-- `fraud/` imitates `fraud-service` (port `9003`).
-- `token/` imitates `token-service` (port `9004`).
+- `issuer/` imitates `issuer-service` (port `9002`);
+- `fraud/` imitates the detection module of `fraud-service` (port `9003`).
+- `token/` imitates the token module of `fraud-service` (port `9004`).
 
 ```bash
 docker compose -f stubs/docker-compose.stubs.yml up -d
