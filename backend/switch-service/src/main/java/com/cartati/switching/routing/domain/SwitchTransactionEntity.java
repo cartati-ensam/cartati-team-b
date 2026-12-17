@@ -27,7 +27,7 @@ public class SwitchTransactionEntity {
     @Column(name = "acquirer_id", nullable = false, length = 64)
     private String acquirerId;
 
-    @Column(name = "issuer_id", nullable = false)
+    @Column(name = "issuer_id")
     private UUID issuerId;
 
     @Column(name = "amount_cents", nullable = false)

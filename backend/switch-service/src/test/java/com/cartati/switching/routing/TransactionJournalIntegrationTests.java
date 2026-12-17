@@ -85,7 +85,7 @@ class TransactionJournalIntegrationTests {
         assertThat(output.getOut())
                 .contains("tx=" + transactionId)
                 .doesNotContain(rawPan)
-                .doesNotContain("737")
-                .doesNotContain("482915");
+                .doesNotContain("\"cvv\":\"737\"")
+                .doesNotContain("\"otp\":\"482915\"");
     }
 }

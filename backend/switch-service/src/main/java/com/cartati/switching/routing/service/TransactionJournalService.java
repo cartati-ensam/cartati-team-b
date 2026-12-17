@@ -76,6 +76,23 @@ public class TransactionJournalService {
         }
     }
 
+    @Transactional
+    public SwitchTransactionEntity completeTransaction(UUID transactionId,
+                                                        TransactionStatus status,
+                                                        com.cartati.common.status.RefusalCode refusalCode,
+                                                        String fraudDecision,
+                                                        Instant responseAt) {
+        SwitchTransactionEntity transaction = transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown transactionId"));
+        transaction.setStatus(status);
+        transaction.setRefusalCode(refusalCode);
+        transaction.setFraudDecision(fraudDecision);
+        transaction.setResponseAt(responseAt);
+        try (var ignored = TransactionMdc.open(transactionId)) {
+            return transactionRepository.save(transaction);
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<SwitchMessageEntity> findMessages(UUID transactionId) {
         Objects.requireNonNull(transactionId, "transactionId");
