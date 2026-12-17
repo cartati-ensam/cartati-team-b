@@ -1,0 +1,194 @@
+package com.cartati.switching.routing;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.util.UUID;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matching;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = {
+        "eureka.client.enabled=false",
+        "management.tracing.enabled=false"
+})
+@AutoConfigureMockMvc
+@Testcontainers
+class SwitchAuthorizationFlowIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    private static final WireMockServer fraudStub = new WireMockServer(wireMockConfig().dynamicPort());
+    private static final WireMockServer issuerStub = new WireMockServer(wireMockConfig().dynamicPort());
+
+    static {
+        fraudStub.start();
+        issuerStub.start();
+    }
+
+    @DynamicPropertySource
+    static void downstreamProperties(DynamicPropertyRegistry registry) {
+        registry.add("cartati.downstream.fraud.base-url", fraudStub::baseUrl);
+        registry.add("cartati.downstream.fraud.timeout-ms", () -> "300");
+    }
+
+    @AfterAll
+    static void stopStubs() {
+        fraudStub.stop();
+        issuerStub.stop();
+    }
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void resetState() {
+        fraudStub.resetAll();
+        issuerStub.resetAll();
+        jdbc.update("DELETE FROM switch_messages");
+        jdbc.update("DELETE FROM switch_transactions");
+        jdbc.update("DELETE FROM bin_routes");
+        jdbc.update("DELETE FROM issuers");
+    }
+
+    @Test
+    void routesAuthorizationThroughFraudAndIssuerAndJournalsTheMessages() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-1",
+                                 "maskedPan":"497010******1234","respondedAt":"2026-12-17T10:00:01Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Transaction-Id", transactionId)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("AUTORISEE"))
+                .andExpect(jsonPath("$.authorizationCode").value("AUTH-1"));
+
+        fraudStub.verify(postRequestedFor(urlEqualTo("/api/fraud/evaluate"))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString()))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString())))
+                .withRequestBody(matchingJsonPath("$.panHash", matching("^[0-9a-f]{64}$"))));
+        issuerStub.verify(postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString()))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString())))
+                .withRequestBody(matchingJsonPath("$.pan", equalTo("4970101234561234"))));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM switch_messages WHERE transaction_id = ?", Integer.class, transactionId))
+                .isEqualTo(5);
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("AUTORISEE");
+        assertThat(jdbc.queryForObject(
+                "SELECT issuer_id FROM switch_transactions WHERE transaction_id = ?", UUID.class, transactionId))
+                .isEqualTo(issuerId);
+        String journal = jdbc.queryForObject(
+                "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
+                String.class, transactionId);
+        assertThat(journal).doesNotContain("4970101234561234", "\"cvv\":\"123\"");
+    }
+
+    @Test
+    void returnsCarteInconnueForAnUnknownBin() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId).replace("497010", "497999")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("REFUSEE"))
+                .andExpect(jsonPath("$.refusalCode").value("CARTE_INCONNUE"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM switch_transactions WHERE transaction_id = ?", Integer.class, transactionId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT issuer_id IS NULL FROM switch_transactions WHERE transaction_id = ?",
+                Boolean.class, transactionId))
+                .isTrue();
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("REFUSEE");
+        assertThat(jdbc.queryForObject(
+                "SELECT refusal_code FROM switch_transactions WHERE transaction_id = ?",
+                String.class, transactionId))
+                .isEqualTo("CARTE_INCONNUE");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM switch_messages WHERE transaction_id = ?", Integer.class, transactionId))
+                .isEqualTo(2);
+        String journal = jdbc.queryForObject(
+                "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
+                String.class, transactionId);
+        assertThat(journal).doesNotContain("4979991234561234", "\"cvv\":\"123\"");
+    }
+
+    private void insertIssuerAndRoute(UUID issuerId, String bin) {
+        jdbc.update("INSERT INTO issuers (id, name, base_url, timeout_ms) VALUES (?, ?, ?, ?)",
+                issuerId, "issuer-test", issuerStub.baseUrl(), 2000);
+        jdbc.update("INSERT INTO bin_routes (bin_prefix, issuer_id) VALUES (?, ?)", bin, issuerId);
+    }
+
+    private static String requestBody(UUID transactionId) {
+        return """
+                {
+                  "transactionId": "%s",
+                  "amountMinor": 1250,
+                  "currency": "MAD",
+                  "pan": "4970101234561234",
+                  "expiry": "12/27",
+                  "cvv": "123",
+                  "channel": "TERMINAL",
+                  "merchantId": "M-001",
+                  "merchantCountry": "MA",
+                  "requestedAt": "2026-12-17T10:00:00Z"
+                }
+                """.formatted(transactionId);
+    }
+}

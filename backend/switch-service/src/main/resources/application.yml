@@ -53,3 +53,10 @@ management:
 logging:
   pattern:
     level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},txn=%X{transactionId:-}]"
+
+cartati:
+  downstream:
+    fraud:
+      # Local WireMock uses http://localhost:9003; shared Compose uses fraud-service:8089.
+      base-url: ${FRAUD_SERVICE_URL:http://localhost:8089}
+      timeout-ms: ${FRAUD_TIMEOUT_MS:300}
