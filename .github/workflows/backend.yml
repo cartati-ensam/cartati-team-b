@@ -19,8 +19,9 @@ permissions:
   packages: write          # read cartati-common from GitHub Packages, push images to GHCR
 
 env:
-  # Contracts used by the contract tests. Switch to contracts-v1.0 once the tag exists.
-  CONTRACTS_REF: main
+  # Contracts used by the contract tests: a tag, never main, so that a change in cartati-platform
+  # cannot break this pipeline overnight. Bump it on purpose, in a PR linked to a Jira ticket.
+  CONTRACTS_REF: contracts-sprint-2
 
 jobs:
   service:

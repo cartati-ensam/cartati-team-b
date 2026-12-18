@@ -17,7 +17,7 @@ cartati-team-b/
 
 | Service | Port | Database | Modules (owner) |
 |---|---|---|---|
-| `switch-service` | 8084 | `switch_db` | **routing** (P3 Azar): BIN routing, transaction journal, timeout → automatic reversal, idempotency, refunds routed to the issuer, admin fault mode (mode panne). Implements acquirer-switch, calls fraud and switch-issuer.<br>**clearing** (P4 Safia): builds the end-of-day clearing file from the journal and publishes `clearing.file.ready`. |
+| `switch-service` | 8084 | `switch_db` | **routing** (P3 Azar): BIN routing, transaction journal, timeout → automatic reversal, idempotency, refunds routed to the issuer, admin fault mode (mode panne). Implements `switch-service.provides-to.acquirer-service.yaml`, calls `fraud-service.provides-to.switch-service.yaml` and `issuer-service.provides-to.switch-service.yaml`.<br>**clearing** (P4 Safia): builds the end-of-day clearing file from the journal and publishes `clearing.file.ready`. |
 | `fraud-service` | 8089 | `fraud_db` | **detection** (P4 Safia): fraud rules (frequency, amount, country) → ALLOW / DENY + reason, called by the switch inside its 3 s budget.<br>**token** (P4 Safia, bonus): mobile wallet vault, token → PAN, single-use cryptogram (anti-replay). Its card numbers are encrypted with their own key and never read by detection. |
 
 ### Modules inside a service (ADR-0004)
