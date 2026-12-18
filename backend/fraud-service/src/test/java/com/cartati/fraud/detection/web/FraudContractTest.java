@@ -22,7 +22,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Contract test: every response of fraud-service must match contracts/switch-fraud.yaml
+ * Contract test: every response of fraud-service must match
+ * contracts/fraud-service.provides-to.switch-service.yaml
  * (cartati-platform). The contract is read from CONTRACTS_DIR (set by the CI), or from the
  * sibling folder ../cartati-platform/contracts when run locally. If the file is missing
  * the test FAILS (it never skips silently).
@@ -31,6 +32,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @AutoConfigureMockMvc
 @Testcontainers
 class FraudContractTest {
+
+    /** The contract fraud-service provides to switch-service (renamed from switch-fraud.yaml in contracts-sprint-2). */
+    private static final String CONTRACT_FILE = "fraud-service.provides-to.switch-service.yaml";
 
     private static final OpenApiInteractionValidator VALIDATOR =
         OpenApiInteractionValidator.createForSpecificationUrl(specUrl()).build();
@@ -52,7 +56,7 @@ class FraudContractTest {
         Path base = (dir != null && !dir.isBlank())
             ? Path.of(dir)
             : Path.of("..", "..", "..", "cartati-platform", "contracts");
-        Path spec = base.resolve("switch-fraud.yaml").toAbsolutePath().normalize();
+        Path spec = base.resolve(CONTRACT_FILE).toAbsolutePath().normalize();
         if (!Files.exists(spec)) {
             throw new IllegalStateException("Contract not found: " + spec + " (set CONTRACTS_DIR)");
         }
