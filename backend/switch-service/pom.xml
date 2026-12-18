@@ -61,7 +61,8 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
             <!-- Client generated from the versioned contract in cartati-platform.
-                 Enable once tag contracts-v0.1 exists on GitHub (Sprint 0). -->
+                 Kept disabled while the hand-written client is used. The Sprint 2
+                 source contract is issuer-service.provides-to.switch-service.yaml. -->
             <!--
             <plugin>
                 <groupId>org.openapitools</groupId>
@@ -71,7 +72,7 @@
                         <id>generate-client</id>
                         <goals><goal>generate</goal></goals>
                         <configuration>
-                            <inputSpec>${contracts.base-url}/switch-issuer.yaml</inputSpec>
+                            <inputSpec>${contracts.base-url}/issuer-service.provides-to.switch-service.yaml</inputSpec>
                             <generatorName>java</generatorName>
                             <library>restclient</library>
                             <apiPackage>com.cartati.switching.client.api</apiPackage>

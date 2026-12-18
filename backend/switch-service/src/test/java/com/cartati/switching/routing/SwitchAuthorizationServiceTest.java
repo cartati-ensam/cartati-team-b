@@ -21,7 +21,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,11 +33,17 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class SwitchAuthorizationServiceTest {
+
+    private static final String TEST_PAN_HASH_KEY = Base64.getEncoder().encodeToString(
+            "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+    private static final String OTHER_PAN_HASH_KEY = Base64.getEncoder().encodeToString(
+            "fedcba9876543210fedcba9876543210".getBytes(StandardCharsets.UTF_8));
 
     @Mock
     private BinRoutingService binRoutingService;
@@ -76,6 +85,54 @@ class SwitchAuthorizationServiceTest {
         verify(issuerClient).authorize(route, request);
         verify(journal).completeTransaction(transactionId, TransactionStatus.AUTORISEE,
                 null, "ALLOW", issuerResponse.respondedAt());
+    }
+
+    @Test
+    void usesAStableKeyedPanHashAndDifferentKeysProduceDifferentHashes() {
+        String pan = "4970101234561234";
+        UUID firstTransactionId = UUID.randomUUID();
+        UUID secondTransactionId = UUID.randomUUID();
+        UUID thirdTransactionId = UUID.randomUUID();
+        IssuerRoute route = new IssuerRoute(UUID.randomUUID(), "http://issuer-a", 2000);
+
+        when(binRoutingService.route("497010")).thenReturn(route);
+        when(journal.openTransaction(any(), any(), any(), any(), anyLong(), any(), any()))
+                .thenAnswer(invocation -> {
+                    UUID transactionId = invocation.getArgument(0);
+                    Instant now = Instant.now();
+                    return new SwitchTransactionEntity(transactionId, transactionId.toString(),
+                            "acquirer-service", route.issuerId(), 1250L, "497010",
+                            "497010******1234", now, now);
+                });
+        when(fraudClient.evaluate(any(FraudEvaluationRequest.class)))
+                .thenAnswer(invocation -> {
+                    FraudEvaluationRequest fraudRequest = invocation.getArgument(0);
+                    return new FraudEvaluationResponse(fraudRequest.transactionId(), "ALLOW", "NO_RULE_MATCH");
+                });
+        when(issuerClient.authorize(any(), any()))
+                .thenAnswer(invocation -> {
+                    AuthorizationRequest authorizationRequest = invocation.getArgument(1);
+                    return new AuthorizationResponse(authorizationRequest.transactionId(),
+                            TransactionStatus.AUTORISEE, null, "AUTH-1",
+                            "497010******1234", Instant.now());
+                });
+
+        service(TEST_PAN_HASH_KEY).authorize(request(firstTransactionId, pan), null);
+        service(TEST_PAN_HASH_KEY).authorize(request(secondTransactionId, pan), null);
+        service(OTHER_PAN_HASH_KEY).authorize(request(thirdTransactionId, pan), null);
+
+        ArgumentCaptor<FraudEvaluationRequest> fraudRequests =
+                ArgumentCaptor.forClass(FraudEvaluationRequest.class);
+        verify(fraudClient, times(3)).evaluate(fraudRequests.capture());
+        List<String> hashes = fraudRequests.getAllValues().stream()
+                .map(FraudEvaluationRequest::panHash)
+                .toList();
+
+        assertThat(hashes.get(0)).isEqualTo(hashes.get(1));
+        assertThat(hashes.get(0)).isNotEqualTo(hashes.get(2));
+        assertThat(hashes).allSatisfy(hash -> assertThat(hash)
+                .matches("^[0-9a-f]{64}$")
+                .doesNotContain(pan));
     }
 
     @Test
@@ -121,7 +178,12 @@ class SwitchAuthorizationServiceTest {
     }
 
     private SwitchAuthorizationService service() {
-        return new SwitchAuthorizationService(binRoutingService, fraudClient, issuerClient, journal, objectMapper);
+        return service(TEST_PAN_HASH_KEY);
+    }
+
+    private SwitchAuthorizationService service(String panHashKey) {
+        return new SwitchAuthorizationService(binRoutingService, fraudClient, issuerClient, journal,
+                objectMapper, panHashKey);
     }
 
     private static AuthorizationRequest request(UUID transactionId, String pan) {

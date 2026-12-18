@@ -131,7 +131,7 @@ class SwitchAuthorizationFlowIntegrationTest {
         String journal = jdbc.queryForObject(
                 "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
                 String.class, transactionId);
-        assertThat(journal).doesNotContain("4970101234561234", "\"cvv\":\"123\"");
+        assertThat(journal).doesNotContain("4970101234561234", "\"cvv\":\"123\"", "panHash");
     }
 
     @Test
