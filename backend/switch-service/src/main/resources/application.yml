@@ -55,6 +55,7 @@ logging:
     level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},txn=%X{transactionId:-}]"
 
 cartati:
+  pan-hash-key: ${PAN_HASH_KEY}
   downstream:
     fraud:
       # Local WireMock uses http://localhost:9003; shared Compose uses fraud-service:8089.

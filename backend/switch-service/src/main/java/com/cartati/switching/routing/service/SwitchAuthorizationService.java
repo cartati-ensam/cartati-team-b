@@ -13,17 +13,21 @@ import com.cartati.switching.routing.dto.FraudEvaluationRequest;
 import com.cartati.switching.routing.dto.FraudEvaluationResponse;
 import com.cartati.switching.routing.exception.UnknownBinException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.security.GeneralSecurityException;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Objects;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /** Orchestrates the first synchronous authorization path of the routing module. */
 @Service
@@ -37,17 +41,20 @@ public class SwitchAuthorizationService {
     private final IssuerClient issuerClient;
     private final TransactionJournalService journal;
     private final ObjectMapper objectMapper;
+    private final SecretKeySpec panHashKey;
 
     public SwitchAuthorizationService(BinRoutingService binRoutingService,
                                        FraudClient fraudClient,
                                        IssuerClient issuerClient,
                                        TransactionJournalService journal,
-                                       ObjectMapper objectMapper) {
+                                       ObjectMapper objectMapper,
+                                       @Value("${cartati.pan-hash-key}") String panHashKey) {
         this.binRoutingService = binRoutingService;
         this.fraudClient = fraudClient;
         this.issuerClient = issuerClient;
         this.journal = journal;
         this.objectMapper = objectMapper;
+        this.panHashKey = decodePanHashKey(panHashKey);
     }
 
     public AuthorizationResponse authorize(AuthorizationRequest request, String acquirerId) {
@@ -94,7 +101,7 @@ public class SwitchAuthorizationService {
                         request.currency(), request.merchantCountry());
                 long fraudStarted = System.nanoTime();
                 journal.recordMessage(request.transactionId(), MessageDirection.OUTBOUND,
-                        "fraud.evaluate.request", "fraud", objectMapper.valueToTree(fraudRequest), null);
+                        "fraud.evaluate.request", "fraud", safeFraudJournalPayload(fraudRequest), null);
 
                 FraudEvaluationResponse fraudResponse;
                 try {
@@ -152,13 +159,34 @@ public class SwitchAuthorizationService {
         return (int) Math.max(0, (System.nanoTime() - started) / 1_000_000);
     }
 
-    private static String panHash(String pan) {
+    private ObjectNode safeFraudJournalPayload(FraudEvaluationRequest fraudRequest) {
+        ObjectNode safePayload = objectMapper.createObjectNode();
+        safePayload.put("transactionId", fraudRequest.transactionId().toString());
+        safePayload.put("amountMinor", fraudRequest.amountMinor());
+        safePayload.put("currency", fraudRequest.currency());
+        safePayload.put("country", fraudRequest.country());
+        return safePayload;
+    }
+
+    private String panHash(String pan) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(pan.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable", exception);
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(panHashKey);
+            return HexFormat.of().formatHex(mac.doFinal(pan.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("HMAC-SHA256 unavailable", exception);
+        }
+    }
+
+    private static SecretKeySpec decodePanHashKey(String encodedKey) {
+        try {
+            byte[] decodedKey = Base64.getDecoder().decode(encodedKey);
+            if (decodedKey.length != 32) {
+                throw new IllegalArgumentException("PAN_HASH_KEY must decode to exactly 32 bytes");
+            }
+            return new SecretKeySpec(decodedKey, "HmacSHA256");
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException("PAN_HASH_KEY must be valid Base64 for 32 bytes", exception);
         }
     }
 }
