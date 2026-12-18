@@ -43,6 +43,11 @@ public class TransactionJournalService {
         Objects.requireNonNull(transactionId, "transactionId");
         Instant now = Instant.now();
         try (var ignored = TransactionMdc.open(transactionId)) {
+            var existing = transactionRepository.findById(transactionId);
+            if (existing.isPresent()) {
+                LOG.info("switch transaction already opened; reusing transactionId");
+                return existing.get();
+            }
             SwitchTransactionEntity transaction = new SwitchTransactionEntity(
                     transactionId, idempotencyKey, acquirerId, issuerId, amountMinor,
                     cardBin, panMasked, now, now);

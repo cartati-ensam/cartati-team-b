@@ -78,36 +78,45 @@ public class SwitchAuthorizationService {
                 return response;
             }
 
-            journal.openTransaction(
+            var transaction = journal.openTransaction(
                     request.transactionId(), request.transactionId().toString(), effectiveAcquirer,
                     route.issuerId(), request.amountMinor(), bin, maskedPan);
             journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
                     "authorization.request", "acquirer", objectMapper.valueToTree(request), null);
 
-            FraudEvaluationRequest fraudRequest = new FraudEvaluationRequest(
-                    request.transactionId(), panHash(request.pan()), request.amountMinor(),
-                    request.currency(), request.merchantCountry());
-            long fraudStarted = System.nanoTime();
-            journal.recordMessage(request.transactionId(), MessageDirection.OUTBOUND,
-                    "fraud.evaluate.request", "fraud", objectMapper.valueToTree(fraudRequest), null);
+            boolean otpResubmission = request.otp() != null
+                    && transaction.getStatus() == TransactionStatus.OTP_REQUIRED;
+            String fraudDecision = transaction.getFraudDecision();
 
-            FraudEvaluationResponse fraudResponse;
-            try {
-                fraudResponse = fraudClient.evaluate(fraudRequest);
-            } catch (RestClientException exception) {
-                LOG.warn("fraud-service unavailable; refusing transaction");
-                journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
-                        RefusalCode.BANQUE_INDISPONIBLE, null, Instant.now());
-                return refused(request, RefusalCode.BANQUE_INDISPONIBLE, maskedPan);
-            }
-            journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
-                    "fraud.evaluate.response", "fraud", objectMapper.valueToTree(fraudResponse),
-                    elapsedMs(fraudStarted));
+            if (!otpResubmission) {
+                FraudEvaluationRequest fraudRequest = new FraudEvaluationRequest(
+                        request.transactionId(), panHash(request.pan()), request.amountMinor(),
+                        request.currency(), request.merchantCountry());
+                long fraudStarted = System.nanoTime();
+                journal.recordMessage(request.transactionId(), MessageDirection.OUTBOUND,
+                        "fraud.evaluate.request", "fraud", objectMapper.valueToTree(fraudRequest), null);
 
-            if ("DENY".equalsIgnoreCase(fraudResponse.decision())) {
-                journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
-                        RefusalCode.SUSPICION_FRAUDE, "DENY", Instant.now());
-                return refused(request, RefusalCode.SUSPICION_FRAUDE, maskedPan);
+                FraudEvaluationResponse fraudResponse;
+                try {
+                    fraudResponse = fraudClient.evaluate(fraudRequest);
+                } catch (RestClientException exception) {
+                    LOG.warn("fraud-service unavailable; refusing transaction");
+                    journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
+                            RefusalCode.BANQUE_INDISPONIBLE, null, Instant.now());
+                    return refused(request, RefusalCode.BANQUE_INDISPONIBLE, maskedPan);
+                }
+                journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
+                        "fraud.evaluate.response", "fraud", objectMapper.valueToTree(fraudResponse),
+                        elapsedMs(fraudStarted));
+                fraudDecision = fraudResponse.decision();
+
+                if ("DENY".equalsIgnoreCase(fraudResponse.decision())) {
+                    journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
+                            RefusalCode.SUSPICION_FRAUDE, "DENY", Instant.now());
+                    return refused(request, RefusalCode.SUSPICION_FRAUDE, maskedPan);
+                }
+            } else {
+                LOG.info("OTP resubmission; reusing the stored fraud decision");
             }
             long issuerStarted = System.nanoTime();
             journal.recordMessage(request.transactionId(), MessageDirection.OUTBOUND,
@@ -120,7 +129,7 @@ public class SwitchAuthorizationService {
                 // first CFL-68 slice returns the contract's safe refusal for an unavailable issuer.
                 LOG.warn("issuer-service unavailable; refusing transaction");
                 journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
-                        RefusalCode.BANQUE_INDISPONIBLE, "ALLOW", Instant.now());
+                        RefusalCode.BANQUE_INDISPONIBLE, fraudDecision, Instant.now());
                 return refused(request, RefusalCode.BANQUE_INDISPONIBLE, maskedPan);
             }
             journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
@@ -128,7 +137,7 @@ public class SwitchAuthorizationService {
                     elapsedMs(issuerStarted));
 
             journal.completeTransaction(request.transactionId(), issuerResponse.status(),
-                    issuerResponse.refusalCode(), "ALLOW", issuerResponse.respondedAt());
+                    issuerResponse.refusalCode(), fraudDecision, issuerResponse.respondedAt());
             return issuerResponse;
         }
     }

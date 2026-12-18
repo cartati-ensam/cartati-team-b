@@ -135,6 +135,152 @@ class SwitchAuthorizationFlowIntegrationTest {
     }
 
     @Test
+    void relaysOtpChallengeAndResubmissionWithSameTransactionId() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.otp", com.github.tomakehurst.wiremock.client.WireMock.absent()))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"OTP_REQUIRED",
+                                 "respondedAt":"2026-12-17T10:00:01Z"}
+                                """.formatted(transactionId))));
+
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.otp", equalTo("482915")))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"OTP-1",
+                                 "maskedPan":"497010******1234","respondedAt":"2026-12-17T10:00:02Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId, "482915")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("AUTORISEE"))
+                .andExpect(jsonPath("$.authorizationCode").value("OTP-1"));
+
+        issuerStub.verify(2, postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString()))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString()))));
+        issuerStub.verify(postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.otp", equalTo("482915"))));
+        fraudStub.verify(1, postRequestedFor(urlEqualTo("/api/fraud/evaluate"))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString())));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("AUTORISEE");
+        String journal = jdbc.queryForObject(
+                "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
+                String.class, transactionId);
+        assertThat(journal).contains("\"otp\": \"***\"")
+                .doesNotContain("\"otp\": \"482915\"");
+    }
+
+    @Test
+    void relaysOtpRetriesAndFinalInvalidOtpWithoutChangingTheIssuerDecision() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.otp", com.github.tomakehurst.wiremock.client.WireMock.absent()))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"OTP_REQUIRED",
+                                 "respondedAt":"2026-12-17T10:01:01Z"}
+                                """.formatted(transactionId))));
+
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.otp", equalTo("000000")))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"OTP_REQUIRED",
+                                 "respondedAt":"2026-12-17T10:01:02Z"}
+                                """.formatted(transactionId))));
+
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.otp", equalTo("111111")))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"REFUSEE","refusalCode":"OTP_INVALIDE",
+                                 "respondedAt":"2026-12-17T10:01:03Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId, "000000")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId, "111111")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("REFUSEE"))
+                .andExpect(jsonPath("$.refusalCode").value("OTP_INVALIDE"));
+
+        issuerStub.verify(3, postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString()))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString()))));
+        fraudStub.verify(1, postRequestedFor(urlEqualTo("/api/fraud/evaluate"))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString())));
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("REFUSEE");
+        assertThat(jdbc.queryForObject(
+                "SELECT refusal_code FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("OTP_INVALIDE");
+    }
+
+    @Test
     void returnsCarteInconnueForAnUnknownBin() throws Exception {
         UUID transactionId = UUID.randomUUID();
 
@@ -176,6 +322,11 @@ class SwitchAuthorizationFlowIntegrationTest {
     }
 
     private static String requestBody(UUID transactionId) {
+        return requestBody(transactionId, null);
+    }
+
+    private static String requestBody(UUID transactionId, String otp) {
+        String otpField = otp == null ? "" : "\"otp\": \"%s\",\n                  ".formatted(otp);
         return """
                 {
                   "transactionId": "%s",
@@ -184,11 +335,11 @@ class SwitchAuthorizationFlowIntegrationTest {
                   "pan": "4970101234561234",
                   "expiry": "12/27",
                   "cvv": "123",
-                  "channel": "TERMINAL",
+                  %s"channel": "TERMINAL",
                   "merchantId": "M-001",
                   "merchantCountry": "MA",
                   "requestedAt": "2026-12-17T10:00:00Z"
                 }
-                """.formatted(transactionId);
+                """.formatted(transactionId, otpField);
     }
 }
