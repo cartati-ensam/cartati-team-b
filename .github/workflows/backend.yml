@@ -1,7 +1,8 @@
 name: backend
 
 # One workflow for all of Team B's services (ADR-0004). Each service is one job of the matrix:
-# build + tests (Testcontainers), then on main the versioned image goes to GHCR.
+# build + tests (Testcontainers) + contract tests, then on main the versioned image goes to GHCR
+# and the deployment on the shared environment is requested.
 on:
   push:
     branches: [main]
@@ -16,6 +17,10 @@ concurrency:
 permissions:
   contents: read
   packages: write          # read cartati-common from GitHub Packages, push images to GHCR
+
+env:
+  # Contracts used by the contract tests. Switch to contracts-v1.0 once the tag exists.
+  CONTRACTS_REF: main
 
 jobs:
   service:
@@ -32,6 +37,15 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Get the contracts (cartati-platform)
+        uses: actions/checkout@v4
+        with:
+          repository: cartati-ensam/cartati-platform
+          ref: ${{ env.CONTRACTS_REF }}
+          path: platform-contracts
+          token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,7 +56,9 @@ jobs:
           server-username: GITHUB_ACTOR
           server-password: GITHUB_TOKEN
 
-      - name: Build and test
+      - name: Build and test (a failing contract test blocks the pipeline)
+        env:
+          CONTRACTS_DIR: ${{ github.workspace }}/platform-contracts/contracts
         run: ./mvnw -B -pl ${{ matrix.service }} -am verify
 
       - name: Upload test reports on failure
@@ -69,3 +85,18 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/${{ matrix.service }}:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/${{ matrix.service }}:latest
+
+      - name: Ask cartati-platform to deploy this image on the shared environment (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.PLATFORM_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::PLATFORM_DISPATCH_TOKEN is missing: image pushed but NOT deployed (ask the DevOps cell)"
+            exit 0
+          fi
+          gh api repos/cartati-ensam/cartati-platform/dispatches \
+            -f event_type=deploy \
+            -f "client_payload[service]=${{ matrix.service }}" \
+            -f "client_payload[tag]=${{ github.sha }}"
+          echo "Deployment requested: ${{ matrix.service }}:${{ github.sha }} (result in cartati-platform > Actions)"

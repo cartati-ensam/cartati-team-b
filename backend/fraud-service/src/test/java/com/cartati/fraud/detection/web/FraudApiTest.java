@@ -87,7 +87,8 @@ class FraudApiTest {
         mvc.perform(post("/api/fraud/evaluate").contentType(MediaType.APPLICATION_JSON)
                 .content(body(tx, hash, 9999, "MA")))
             .andExpect(status().isConflict())
-            .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
+            .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT")
+            ).andExpect(jsonPath("$.instance").doesNotExist());
     }
 
     @Test
@@ -125,6 +126,6 @@ class FraudApiTest {
     void unknownRuleIs404() throws Exception {
         mvc.perform(put("/api/fraud/rules").contentType(MediaType.APPLICATION_JSON).content("""
                 {"code":"NOPE","ruleType":"FREQUENCY","enabled":true}"""))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.instance").doesNotExist());
     }
 }
