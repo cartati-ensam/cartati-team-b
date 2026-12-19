@@ -11,3 +11,9 @@ cartati:
   issuer-reversal:
     max-attempts: 3
     retry-delay: 100ms
+
+  clearing:
+      outbox:
+        enabled: false
+      schedule:
+        enabled: false
