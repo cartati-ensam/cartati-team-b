@@ -8,3 +8,6 @@ cartati:
     failure-rate-threshold: 50
     wait-duration-in-open-state: 30s
     permitted-calls-in-half-open-state: 2
+  issuer-reversal:
+    max-attempts: 3
+    retry-delay: 100ms

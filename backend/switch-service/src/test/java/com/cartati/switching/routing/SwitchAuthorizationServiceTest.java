@@ -12,6 +12,7 @@ import com.cartati.switching.routing.dto.FraudEvaluationResponse;
 import com.cartati.switching.routing.exception.UnknownBinException;
 import com.cartati.switching.routing.service.BinRoutingService;
 import com.cartati.switching.routing.service.IssuerRoute;
+import com.cartati.switching.routing.service.ReversalService;
 import com.cartati.switching.routing.service.SwitchAuthorizationService;
 import com.cartati.switching.routing.service.TransactionJournalService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.client.RestClientException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -51,6 +53,8 @@ class SwitchAuthorizationServiceTest {
     private FraudClient fraudClient;
     @Mock
     private IssuerClient issuerClient;
+    @Mock
+    private ReversalService reversalService;
     @Mock
     private TransactionJournalService journal;
 
@@ -177,12 +181,34 @@ class SwitchAuthorizationServiceTest {
                 eq(RefusalCode.SUSPICION_FRAUDE), eq("DENY"), any(Instant.class));
     }
 
+    @Test
+    void issuerCircuitOpenRefusesWithoutSendingAReversal() {
+        UUID transactionId = UUID.randomUUID();
+        AuthorizationRequest request = request(transactionId, "4970101234561234");
+        IssuerRoute route = new IssuerRoute(UUID.randomUUID(), "http://issuer-a", 2000);
+        when(binRoutingService.route("497010")).thenReturn(route);
+        when(journal.openTransaction(any(), any(), any(), any(), anyLong(), any(), any()))
+                .thenReturn(new SwitchTransactionEntity(transactionId, transactionId.toString(),
+                        "acquirer-service", route.issuerId(), 1250L, "497010",
+                        "497010******1234", request.requestedAt(), request.requestedAt()));
+        when(fraudClient.evaluate(any(FraudEvaluationRequest.class)))
+                .thenReturn(new FraudEvaluationResponse(transactionId, "ALLOW", "NO_RULE_MATCH"));
+        when(issuerClient.authorize(route, request))
+                .thenThrow(new RestClientException("circuit open"));
+
+        AuthorizationResponse response = service().authorize(request, null);
+
+        assertThat(response.status()).isEqualTo(TransactionStatus.REFUSEE);
+        assertThat(response.refusalCode()).isEqualTo(RefusalCode.BANQUE_INDISPONIBLE);
+        verify(reversalService, never()).reverseAfterAuthorizationTimeout(any(), any());
+    }
+
     private SwitchAuthorizationService service() {
         return service(TEST_PAN_HASH_KEY);
     }
 
     private SwitchAuthorizationService service(String panHashKey) {
-        return new SwitchAuthorizationService(binRoutingService, fraudClient, issuerClient, journal,
+        return new SwitchAuthorizationService(binRoutingService, fraudClient, issuerClient, reversalService, journal,
                 objectMapper, panHashKey);
     }
 
