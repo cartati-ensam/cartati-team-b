@@ -21,4 +21,5 @@ public class GlobalExceptionHandler {
                         "IDEMPOTENCY_CONFLICT",
                         exception.getTransactionId()));
     }
+
 }

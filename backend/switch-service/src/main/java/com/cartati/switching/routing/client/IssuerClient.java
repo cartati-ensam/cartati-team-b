@@ -3,8 +3,10 @@ package com.cartati.switching.routing.client;
 import com.cartati.common.logging.TransactionIdMdcFilter;
 import com.cartati.switching.routing.dto.AuthorizationRequest;
 import com.cartati.switching.routing.dto.AuthorizationResponse;
+import com.cartati.switching.routing.dto.FaultType;
 import com.cartati.switching.routing.exception.IssuerAuthorizationTimeoutException;
 import com.cartati.switching.routing.service.IssuerRoute;
+import com.cartati.switching.routing.service.FaultModeService;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreaker;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
 import org.springframework.http.MediaType;
@@ -25,18 +27,23 @@ public class IssuerClient {
     private static final String ISSUER_CIRCUIT = "issuer";
 
     private final CircuitBreaker issuerCircuitBreaker;
+    private final FaultModeService faultModeService;
 
-    public IssuerClient(CircuitBreakerFactory<?, ?> circuitBreakerFactory) {
+    public IssuerClient(CircuitBreakerFactory<?, ?> circuitBreakerFactory,
+                        FaultModeService faultModeService) {
         this.issuerCircuitBreaker = circuitBreakerFactory.create(ISSUER_CIRCUIT);
+        this.faultModeService = faultModeService;
     }
 
     public AuthorizationResponse authorize(IssuerRoute route, AuthorizationRequest request) {
         Objects.requireNonNull(route, "route");
         Objects.requireNonNull(request, "request");
+        FaultModeService.FaultSnapshot faultSnapshot = faultModeService.snapshot();
+        faultModeService.recordAppliedFaults(faultSnapshot, request.transactionId());
 
         try {
             return issuerCircuitBreaker.run(
-                    () -> executeAuthorization(route, request),
+                    () -> executeAuthorizationWithFaults(route, request, faultSnapshot),
                     failure -> {
                         if (isTimeout(failure)) {
                             throw new IssuerAuthorizationTimeoutException(
@@ -54,6 +61,45 @@ public class IssuerClient {
             }
             throw exception;
         }
+    }
+
+    /**
+     * Faults deliberately run inside the existing circuit breaker and its three-second
+     * time limiter. A slow bank must therefore follow the normal timeout and reversal path.
+     */
+    private AuthorizationResponse executeAuthorizationWithFaults(
+            IssuerRoute route, AuthorizationRequest request,
+            FaultModeService.FaultSnapshot faultSnapshot) {
+        if (faultSnapshot.enabled(FaultType.BANQUE_INDISPONIBLE)) {
+            throw new RestClientException("fault=BANQUE_INDISPONIBLE: issuer call skipped");
+        }
+
+        if (faultSnapshot.enabled(FaultType.BANQUE_LENTE)) {
+            try {
+                Thread.sleep(faultSnapshot.delayMs(FaultType.BANQUE_LENTE));
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IssuerAuthorizationTimeoutException(
+                        "fault=BANQUE_LENTE interrupted by the issuer timeout", exception);
+            }
+        }
+
+        AuthorizationResponse response = executeAuthorization(route, request);
+
+        if (faultSnapshot.enabled(FaultType.MESSAGE_DUPLIQUE)) {
+            // The same request and transactionId are deliberately sent twice. CFL-89 on the
+            // issuer side owns debit idempotency; the switch returns the first response.
+            executeAuthorization(route, request);
+        }
+
+        if (faultSnapshot.enabled(FaultType.REPONSE_PERDUE)) {
+            // The issuer may already have debited. The timeout fallback in authorize() then
+            // invokes the existing automatic reversal flow with this transactionId.
+            throw new RestClientException(
+                    "fault=REPONSE_PERDUE: issuer response discarded",
+                    new SocketTimeoutException("simulated lost issuer response"));
+        }
+        return response;
     }
 
     /** Executes one reversal request. Retry policy belongs to ReversalService, never here. */
