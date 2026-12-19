@@ -28,6 +28,11 @@ spring:
     serialization:
       write-dates-as-timestamps: false   # ISO 8601
 
+  rabbitmq:
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
 eureka:
   client:
     service-url:
