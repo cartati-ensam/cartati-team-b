@@ -21,11 +21,11 @@ public class CapturedTransactionQuery {
     @Transactional(readOnly = true)
     public List<CapturedTransaction> findCaptured(Instant fromInclusive, Instant toExclusive) {
         return jdbc.query("""
-                select transaction_id, pan_masked, amount_cents, acquirer_id, issuer_id
-                from switch_transactions
-                where status = 'CAPTUREE' and captured_at >= ? and captured_at < ?
-                order by transaction_id
-                """,
+        select transaction_id, pan_masked, amount_cents, acquirer_id, issuer_id
+        from switch_transactions
+        where captured_at >= ? and captured_at < ?
+        order by transaction_id
+        """,
             (rs, i) -> new CapturedTransaction(rs.getObject("transaction_id", UUID.class),
                 rs.getString("pan_masked"), rs.getLong("amount_cents"),
                 rs.getString("acquirer_id"), rs.getString("issuer_id")),
