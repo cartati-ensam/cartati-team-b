@@ -50,6 +50,12 @@ public class SwitchTransactionEntity {
     @Column(name = "fraud_decision", length = 8)
     private String fraudDecision;
 
+    @Column(name = "request_fingerprint", length = 64)
+    private String requestFingerprint;
+
+    @Column(name = "authorization_code", length = 32)
+    private String authorizationCode;
+
     @Column(name = "request_at", nullable = false)
     private Instant requestAt;
 
@@ -131,6 +137,22 @@ public class SwitchTransactionEntity {
 
     public void setFraudDecision(String fraudDecision) {
         this.fraudDecision = fraudDecision;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
+    }
+
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
+    }
+
+    public String getAuthorizationCode() {
+        return authorizationCode;
+    }
+
+    public void setAuthorizationCode(String authorizationCode) {
+        this.authorizationCode = authorizationCode;
     }
 
     public Instant getRequestAt() {

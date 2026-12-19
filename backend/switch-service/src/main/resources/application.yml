@@ -20,6 +20,7 @@ spring:
       hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
+    out-of-order: true   # routing V1..V99 may be added after clearing V100 (ADR-0004)
     # One folder per module: routing V1..V99, clearing V100 and up (no number collision)
     locations: classpath:db/migration/routing,classpath:db/migration/clearing
   jackson:

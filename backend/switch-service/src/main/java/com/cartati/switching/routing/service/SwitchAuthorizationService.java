@@ -7,11 +7,13 @@ import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.client.FraudClient;
 import com.cartati.switching.routing.client.IssuerClient;
 import com.cartati.switching.routing.domain.MessageDirection;
+import com.cartati.switching.routing.domain.SwitchTransactionEntity;
 import com.cartati.switching.routing.dto.AuthorizationRequest;
 import com.cartati.switching.routing.dto.AuthorizationResponse;
 import com.cartati.switching.routing.dto.FraudEvaluationRequest;
 import com.cartati.switching.routing.dto.FraudEvaluationResponse;
 import com.cartati.switching.routing.exception.IssuerAuthorizationTimeoutException;
+import com.cartati.switching.routing.exception.IdempotencyConflictException;
 import com.cartati.switching.routing.exception.UnknownBinException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -23,6 +25,9 @@ import org.springframework.web.client.RestClientException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -36,6 +41,8 @@ public class SwitchAuthorizationService {
 
     private static final Logger LOG = LoggerFactory.getLogger(SwitchAuthorizationService.class);
     private static final String DEFAULT_ACQUIRER = "acquirer-service";
+    private static final Duration IDEMPOTENCY_WAIT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration IDEMPOTENCY_POLL_INTERVAL = Duration.ofMillis(25);
 
     private final BinRoutingService binRoutingService;
     private final FraudClient fraudClient;
@@ -69,6 +76,20 @@ public class SwitchAuthorizationService {
         try (var ignored = TransactionMdc.open(request.transactionId())) {
             String bin = request.pan().substring(0, 6);
             String maskedPan = PanMasking.mask(request.pan());
+            String requestFingerprint = requestFingerprint(request, effectiveAcquirer);
+
+            var knownTransaction = journal.findTransaction(request.transactionId()).orElse(null);
+            if (knownTransaction != null) {
+                assertSameRequest(knownTransaction, requestFingerprint, request, effectiveAcquirer,
+                        bin, maskedPan);
+                knownTransaction = awaitIfInProgress(knownTransaction);
+                if (!isOtpResubmission(knownTransaction, request)) {
+                    journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
+                            "authorization.request", "acquirer", objectMapper.valueToTree(request), null);
+                    return replayAndJournal(knownTransaction, request);
+                }
+            }
+
             IssuerRoute route;
             try {
                 route = binRoutingService.route(bin);
@@ -76,9 +97,17 @@ public class SwitchAuthorizationService {
                 // There is no issuer before routing. V3 keeps this refusal journalable with
                 // a null issuer_id instead of inventing a technical issuer row.
                 LOG.info("no issuer route for BIN; refusing and journaling transaction");
-                journal.openTransaction(
+                var opened = journal.openOrGetTransaction(
                         request.transactionId(), request.transactionId().toString(), effectiveAcquirer,
-                        null, request.amountMinor(), bin, maskedPan);
+                        null, request.amountMinor(), bin, maskedPan, requestFingerprint);
+                assertSameRequest(opened.transaction(), requestFingerprint, request, effectiveAcquirer,
+                        bin, maskedPan);
+                if (!opened.created()) {
+                    SwitchTransactionEntity completed = awaitIfInProgress(opened.transaction());
+                    journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
+                            "authorization.request", "acquirer", objectMapper.valueToTree(request), null);
+                    return replayAndJournal(completed, request);
+                }
                 journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
                         "authorization.request", "acquirer", objectMapper.valueToTree(request), null);
                 AuthorizationResponse response = refused(request, RefusalCode.CARTE_INCONNUE, maskedPan);
@@ -89,14 +118,21 @@ public class SwitchAuthorizationService {
                 return response;
             }
 
-            var transaction = journal.openTransaction(
+            var opened = journal.openOrGetTransaction(
                     request.transactionId(), request.transactionId().toString(), effectiveAcquirer,
-                    route.issuerId(), request.amountMinor(), bin, maskedPan);
+                    route.issuerId(), request.amountMinor(), bin, maskedPan, requestFingerprint);
+            var transaction = opened.transaction();
+            assertSameRequest(transaction, requestFingerprint, request, effectiveAcquirer, bin, maskedPan);
+            if (!opened.created()) {
+                transaction = awaitIfInProgress(transaction);
+            }
             journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
                     "authorization.request", "acquirer", objectMapper.valueToTree(request), null);
 
-            boolean otpResubmission = request.otp() != null
-                    && transaction.getStatus() == TransactionStatus.OTP_REQUIRED;
+            boolean otpResubmission = isOtpResubmission(transaction, request);
+            if (!opened.created() && !otpResubmission) {
+                return replayAndJournal(transaction, request);
+            }
             String fraudDecision = transaction.getFraudDecision();
 
             if (!otpResubmission) {
@@ -151,14 +187,92 @@ public class SwitchAuthorizationService {
                         RefusalCode.BANQUE_INDISPONIBLE, fraudDecision, Instant.now());
                 return refused(request, RefusalCode.BANQUE_INDISPONIBLE, maskedPan);
             }
+            issuerResponse = normalizeResponse(issuerResponse, maskedPan);
             journal.recordMessage(request.transactionId(), MessageDirection.INBOUND,
                     "authorization.response", "issuer", objectMapper.valueToTree(issuerResponse),
                     elapsedMs(issuerStarted));
 
             journal.completeTransaction(request.transactionId(), issuerResponse.status(),
-                    issuerResponse.refusalCode(), fraudDecision, issuerResponse.respondedAt());
+                    issuerResponse.refusalCode(), fraudDecision, issuerResponse.authorizationCode(),
+                    issuerResponse.respondedAt());
             return issuerResponse;
         }
+    }
+
+    private SwitchTransactionEntity awaitIfInProgress(SwitchTransactionEntity transaction) {
+        if (transaction.getResponseAt() == null) {
+            LOG.info("duplicate transaction is still processing; waiting for stored response");
+            return journal.awaitCompletion(transaction.getTransactionId(),
+                    IDEMPOTENCY_WAIT_TIMEOUT, IDEMPOTENCY_POLL_INTERVAL);
+        }
+        return transaction;
+    }
+
+    private boolean isOtpResubmission(SwitchTransactionEntity transaction, AuthorizationRequest request) {
+        return request.otp() != null
+                && !request.otp().isBlank()
+                && transaction.getStatus() == TransactionStatus.OTP_REQUIRED;
+    }
+
+    private AuthorizationResponse replay(SwitchTransactionEntity transaction, AuthorizationRequest request) {
+        Instant responseAt = transaction.getResponseAt() == null
+                ? transaction.getRequestAt() : transaction.getResponseAt();
+        return new AuthorizationResponse(
+                request.transactionId(), transaction.getStatus(), transaction.getRefusalCode(),
+                transaction.getAuthorizationCode(), transaction.getPanMasked(), responseAt);
+    }
+
+    private AuthorizationResponse replayAndJournal(SwitchTransactionEntity transaction,
+                                                   AuthorizationRequest request) {
+        AuthorizationResponse response = replay(transaction, request);
+        journal.recordMessage(request.transactionId(), MessageDirection.OUTBOUND,
+                "authorization.response", "acquirer", objectMapper.valueToTree(response), null);
+        return response;
+    }
+
+    private void assertSameRequest(SwitchTransactionEntity transaction, String requestFingerprint,
+                                   AuthorizationRequest request, String acquirerId,
+                                   String bin, String maskedPan) {
+        boolean same = transaction.getRequestFingerprint() != null
+                ? transaction.getRequestFingerprint().equals(requestFingerprint)
+                : transaction.getAmountMinor() == request.amountMinor()
+                && Objects.equals(transaction.getCardBin(), bin)
+                && Objects.equals(transaction.getPanMasked(), maskedPan)
+                && Objects.equals(transaction.getAcquirerId(), acquirerId);
+        if (!same) {
+            throw new IdempotencyConflictException(request.transactionId());
+        }
+    }
+
+    private String requestFingerprint(AuthorizationRequest request, String acquirerId) {
+        String canonical = String.join("\u001F",
+                String.valueOf(request.amountMinor()),
+                value(request.currency()),
+                panHash(request.pan()),
+                value(request.expiry()),
+                value(request.cvv()),
+                request.channel() == null ? "" : request.channel().name(),
+                value(request.merchantId()),
+                value(request.merchantCountry()),
+                value(acquirerId));
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 unavailable", exception);
+        }
+    }
+
+    private static String value(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static AuthorizationResponse normalizeResponse(AuthorizationResponse response, String maskedPan) {
+        if (response.maskedPan() != null) {
+            return response;
+        }
+        return new AuthorizationResponse(response.transactionId(), response.status(), response.refusalCode(),
+                response.authorizationCode(), maskedPan, response.respondedAt());
     }
 
     private AuthorizationResponse refused(AuthorizationRequest request, RefusalCode refusalCode,

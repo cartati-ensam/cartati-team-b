@@ -16,6 +16,7 @@ import com.cartati.switching.routing.service.ReversalService;
 import com.cartati.switching.routing.service.SwitchAuthorizationService;
 import com.cartati.switching.routing.service.TransactionJournalService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -27,11 +28,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -60,6 +63,25 @@ class SwitchAuthorizationServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
+    @BeforeEach
+    void defaultJournalState() {
+        when(journal.findTransaction(any())).thenReturn(Optional.empty());
+        when(journal.openOrGetTransaction(any(), anyString(), anyString(), any(), anyLong(),
+                anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+            UUID transactionId = invocation.getArgument(0);
+            String idempotencyKey = invocation.getArgument(1);
+            String acquirerId = invocation.getArgument(2);
+            UUID issuerId = invocation.getArgument(3);
+            long amountMinor = invocation.getArgument(4);
+            String cardBin = invocation.getArgument(5);
+            String panMasked = invocation.getArgument(6);
+            Instant now = Instant.now();
+            return new TransactionJournalService.OpenedTransaction(
+                    new SwitchTransactionEntity(transactionId, idempotencyKey, acquirerId, issuerId,
+                            amountMinor, cardBin, panMasked, now, now), true);
+        });
+    }
+
     @Test
     void routesByBinCallsFraudThenIssuerAndKeepsTransactionId() {
         UUID transactionId = UUID.randomUUID();
@@ -70,11 +92,6 @@ class SwitchAuthorizationServiceTest {
                 "497010******1234", Instant.now());
 
         when(binRoutingService.route("497010")).thenReturn(route);
-        when(journal.openTransaction(eq(transactionId), eq(transactionId.toString()), eq("acquirer-service"),
-                eq(route.issuerId()), eq(1250L), eq("497010"), eq("497010******1234")))
-                .thenReturn(new SwitchTransactionEntity(transactionId, transactionId.toString(),
-                        "acquirer-service", route.issuerId(), 1250L, "497010",
-                        "497010******1234", request.requestedAt(), request.requestedAt()));
         when(fraudClient.evaluate(any(FraudEvaluationRequest.class)))
                 .thenReturn(new FraudEvaluationResponse(transactionId, "ALLOW", "NO_RULE_MATCH"));
         when(issuerClient.authorize(route, request)).thenReturn(issuerResponse);
@@ -88,7 +105,7 @@ class SwitchAuthorizationServiceTest {
         assertThat(fraudRequest.getValue().panHash()).hasSize(64).doesNotContain(request.pan());
         verify(issuerClient).authorize(route, request);
         verify(journal).completeTransaction(transactionId, TransactionStatus.AUTORISEE,
-                null, "ALLOW", issuerResponse.respondedAt());
+                null, "ALLOW", "AUTH-1", issuerResponse.respondedAt());
     }
 
     @Test
@@ -100,14 +117,6 @@ class SwitchAuthorizationServiceTest {
         IssuerRoute route = new IssuerRoute(UUID.randomUUID(), "http://issuer-a", 2000);
 
         when(binRoutingService.route("497010")).thenReturn(route);
-        when(journal.openTransaction(any(), any(), any(), any(), anyLong(), any(), any()))
-                .thenAnswer(invocation -> {
-                    UUID transactionId = invocation.getArgument(0);
-                    Instant now = Instant.now();
-                    return new SwitchTransactionEntity(transactionId, transactionId.toString(),
-                            "acquirer-service", route.issuerId(), 1250L, "497010",
-                            "497010******1234", now, now);
-                });
         when(fraudClient.evaluate(any(FraudEvaluationRequest.class)))
                 .thenAnswer(invocation -> {
                     FraudEvaluationRequest fraudRequest = invocation.getArgument(0);
@@ -153,8 +162,9 @@ class SwitchAuthorizationServiceTest {
         assertThat(response.maskedPan()).isEqualTo("497999******1234");
         verify(fraudClient, never()).evaluate(any());
         verify(issuerClient, never()).authorize(any(), any());
-        verify(journal).openTransaction(eq(transactionId), eq(transactionId.toString()),
-                eq("acquirer-service"), isNull(), eq(1250L), eq("497999"), eq("497999******1234"));
+        verify(journal).openOrGetTransaction(eq(transactionId), eq(transactionId.toString()),
+                eq("acquirer-service"), isNull(), eq(1250L), eq("497999"), eq("497999******1234"),
+                anyString());
         verify(journal).completeTransaction(eq(transactionId), eq(TransactionStatus.REFUSEE),
                 eq(RefusalCode.CARTE_INCONNUE), isNull(), any(Instant.class));
     }
@@ -165,10 +175,6 @@ class SwitchAuthorizationServiceTest {
         AuthorizationRequest request = request(transactionId, "4970101234561234");
         IssuerRoute route = new IssuerRoute(UUID.randomUUID(), "http://issuer-a", 2000);
         when(binRoutingService.route("497010")).thenReturn(route);
-        when(journal.openTransaction(any(), any(), any(), any(), anyLong(), any(), any()))
-                .thenReturn(new SwitchTransactionEntity(transactionId, transactionId.toString(),
-                        "acquirer-service", route.issuerId(), 1250L, "497010",
-                        "497010******1234", request.requestedAt(), request.requestedAt()));
         when(fraudClient.evaluate(any(FraudEvaluationRequest.class)))
                 .thenReturn(new FraudEvaluationResponse(transactionId, "DENY", "FREQUENCY_EXCEEDED"));
 
@@ -187,10 +193,6 @@ class SwitchAuthorizationServiceTest {
         AuthorizationRequest request = request(transactionId, "4970101234561234");
         IssuerRoute route = new IssuerRoute(UUID.randomUUID(), "http://issuer-a", 2000);
         when(binRoutingService.route("497010")).thenReturn(route);
-        when(journal.openTransaction(any(), any(), any(), any(), anyLong(), any(), any()))
-                .thenReturn(new SwitchTransactionEntity(transactionId, transactionId.toString(),
-                        "acquirer-service", route.issuerId(), 1250L, "497010",
-                        "497010******1234", request.requestedAt(), request.requestedAt()));
         when(fraudClient.evaluate(any(FraudEvaluationRequest.class)))
                 .thenReturn(new FraudEvaluationResponse(transactionId, "ALLOW", "NO_RULE_MATCH"));
         when(issuerClient.authorize(route, request))
