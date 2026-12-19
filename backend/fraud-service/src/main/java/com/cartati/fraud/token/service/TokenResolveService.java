@@ -15,8 +15,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.NestedExceptionUtils;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 /** Pas de @Transactional ici : chaque écriture passe par un autre bean (TokenConsumption, TokenUsageLogger). */
@@ -77,11 +75,8 @@ public class TokenResolveService {
         // 5. déchiffrer AVANT de consommer le nonce : un échec technique ne brûle pas le cryptogramme
         String pan = cipher.decrypt(token.getPanEncrypted(), token.getToken());
 
-        // 6. consommer le nonce : la base garantit l'anti-rejeu
-        try {
-            consumption.consume(token.getToken(), req.nonce(), tx);
-        } catch (DataIntegrityViolationException e) {
-            if (!isNonceViolation(e)) throw e;
+        // 6. consommer le nonce : l'INSERT ... ON CONFLICT de la base garantit l'anti-rejeu
+        if (!consumption.consume(token.getToken(), req.nonce(), tx)) {
             // deux requêtes simultanées du MÊME paiement : la gagnante a déjà commité son SUCCESS
             Optional<TokenUsage> winner = usage.findFirstByTransactionIdAndResultOrderByIdAsc(tx, TokenUsageResult.SUCCESS);
             if (winner.isPresent() && winner.get().getToken().equals(token.getToken())) {
@@ -90,6 +85,7 @@ public class TokenResolveService {
             refuse(req.token(), tx, TokenUsageResult.REPLAY);
             throw TokenException.replayed(tx);
         }
+
 
         log.info("token resolved txn={} issuer={}", tx, token.getIssuerId());      // jamais le PAN
         return new TokenResolveResponse(tx, pan, token.getIssuerId());
@@ -102,10 +98,6 @@ public class TokenResolveService {
         return new TokenResolveResponse(tx, cipher.decrypt(token.getPanEncrypted(), token.getToken()), token.getIssuerId());
     }
 
-    private static boolean isNonceViolation(DataIntegrityViolationException e) {
-        String msg = NestedExceptionUtils.getMostSpecificCause(e).getMessage();
-        return msg != null && msg.toLowerCase(Locale.ROOT).contains("cryptogram");
-    }
 
     /** Le journal ne doit jamais masquer l'erreur métier : s'il échoue, on le signale et on continue. */
     private void refuse(String token, UUID tx, TokenUsageResult result) {
