@@ -155,6 +155,8 @@ class ClearingDownloadTest {
 
     @Test
     void theTokenIsNotNeededOutsideTheClearingApi() throws Exception {
-        mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        // /actuator/health répond 200, ou 503 si RabbitMQ est absent : l'essentiel est que le filtre ne la bloque pas (401)
+        mvc.perform(get("/actuator/health"))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
     }
 }

@@ -25,6 +25,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import com.atlassian.oai.validator.report.LevelResolver;
+import com.atlassian.oai.validator.report.ValidationReport;
 
 /**
  * Les réponses du téléchargement doivent respecter switch-service.provides-to.issuer-service.yaml.
@@ -60,6 +62,14 @@ class ClearingFileContractTest {
         return new ClearingLine(id, id, ItemType.CAPTURE, "4970********1234", amount, "ACQ01", "ISS01");
     }
 
+    /** Même contrat, mais seule la RÉPONSE est contrôlée : la requête "hier" viole volontairement le contrat. */
+    private static final OpenApiInteractionValidator RESPONSE_ONLY = OpenApiInteractionValidator
+        .createForSpecificationUrl(ClearingContractFiles.path("switch-service.provides-to.issuer-service.yaml")
+            .toUri().toString())
+        .withLevelResolver(LevelResolver.create()
+            .withLevel("validation.request", ValidationReport.Level.IGNORE).build())
+        .build();
+
     @Test
     void downloadMatchesContract() throws Exception {
         LocalDate day = LocalDate.of(2025, 6, 1);
@@ -79,6 +89,6 @@ class ClearingFileContractTest {
     @Test
     void badDateMatchesContract() throws Exception {
         mvc.perform(get("/api/clearing/files/hier").header("Authorization", AUTH))
-            .andExpect(status().isBadRequest()).andExpect(openApi().isValid(VALIDATOR));
+            .andExpect(status().isBadRequest()).andExpect(openApi().isValid(RESPONSE_ONLY));
     }
 }
