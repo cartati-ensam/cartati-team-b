@@ -18,6 +18,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -134,6 +139,139 @@ class SwitchAuthorizationFlowIntegrationTest {
                 "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
                 String.class, transactionId);
         assertThat(journal).doesNotContain("4970101234561234", "\"cvv\":\"123\"", "panHash");
+    }
+
+    @Test
+    void duplicateAuthorizationReturnsTheStoredResponseWithoutCallingDownstreamAgain() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-IDEMP-1",
+                                 "maskedPan":"497010******1234","respondedAt":"2026-12-19T02:00:01Z"}
+                                """.formatted(transactionId))));
+
+        String first = mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String duplicate = mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(duplicate).isEqualTo(first);
+        fraudStub.verify(1, postRequestedFor(urlEqualTo("/api/fraud/evaluate")));
+        issuerStub.verify(1, postRequestedFor(urlEqualTo("/api/issuer/authorizations")));
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM switch_messages WHERE transaction_id = ?", Integer.class, transactionId))
+                .isEqualTo(7);
+        assertThat(jdbc.queryForObject(
+                "SELECT authorization_code FROM switch_transactions WHERE transaction_id = ?",
+                String.class, transactionId)).isEqualTo("AUTH-IDEMP-1");
+    }
+
+    @Test
+    void duplicateWithDifferentBusinessDataReturnsConflictWithoutCallingIssuerAgain() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-CONFLICT",
+                                 "maskedPan":"497010******1234","respondedAt":"2026-12-19T02:00:02Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId).replace("\"amountMinor\": 1250", "\"amountMinor\": 1300")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"))
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()));
+
+        fraudStub.verify(1, postRequestedFor(urlEqualTo("/api/fraud/evaluate")));
+        issuerStub.verify(1, postRequestedFor(urlEqualTo("/api/issuer/authorizations")));
+    }
+
+    @Test
+    void concurrentDuplicateWaitsForTheFirstResultAndCallsIssuerOnce() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withFixedDelay(700)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-CONCURRENT",
+                                 "maskedPan":"497010******1234","respondedAt":"2026-12-19T02:00:03Z"}
+                                """.formatted(transactionId))));
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<String> first = executor.submit(() -> performAfter(start, transactionId));
+            Future<String> second = executor.submit(() -> performAfter(start, transactionId));
+            start.countDown();
+
+            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(second.get(10, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+        }
+
+        fraudStub.verify(1, postRequestedFor(urlEqualTo("/api/fraud/evaluate")));
+        issuerStub.verify(1, postRequestedFor(urlEqualTo("/api/issuer/authorizations")));
+    }
+
+    private String performAfter(CountDownLatch start, UUID transactionId) throws Exception {
+        start.await(5, TimeUnit.SECONDS);
+        return mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
     }
 
     @Test
