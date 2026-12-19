@@ -22,4 +22,30 @@ public class GlobalExceptionHandler {
                         exception.getTransactionId()));
     }
 
+    @ExceptionHandler(UnknownTransactionException.class)
+    ResponseEntity<ProblemBody> notFound(UnknownTransactionException exception) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new ProblemBody(
+                        "https://cartati/errors/not-found",
+                        "Transaction introuvable",
+                        HttpStatus.NOT_FOUND.value(),
+                        exception.getMessage(),
+                        "NOT_FOUND",
+                        exception.getTransactionId()));
+    }
+
+    @ExceptionHandler(InvalidStatusTransitionException.class)
+    ResponseEntity<ProblemBody> invalidStatus(InvalidStatusTransitionException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new ProblemBody(
+                        "https://cartati/errors/invalid-status-transition",
+                        "Transition de statut invalide",
+                        HttpStatus.CONFLICT.value(),
+                        exception.getMessage(),
+                        "INVALID_STATUS_TRANSITION",
+                        exception.getTransactionId()));
+    }
+
 }
