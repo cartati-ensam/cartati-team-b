@@ -14,7 +14,7 @@ import io.github.resilience4j.timelimiter.TimeLimiterConfig;
 
 /** Explicit Resilience4j configuration for the synchronous issuer RestClient call. */
 @Configuration
-@EnableConfigurationProperties(IssuerResilienceProperties.class)
+@EnableConfigurationProperties({IssuerResilienceProperties.class, IssuerReversalProperties.class})
 public class IssuerResilienceConfiguration {
 
     @Bean

@@ -1,6 +1,7 @@
 package com.cartati.switching.routing;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,6 +74,7 @@ class SwitchAuthorizationFlowIntegrationTest {
     void resetState() {
         fraudStub.resetAll();
         issuerStub.resetAll();
+        jdbc.update("DELETE FROM reversals");
         jdbc.update("DELETE FROM switch_messages");
         jdbc.update("DELETE FROM switch_transactions");
         jdbc.update("DELETE FROM bin_routes");
@@ -320,6 +322,7 @@ class SwitchAuthorizationFlowIntegrationTest {
         UUID transactionId = UUID.randomUUID();
         UUID issuerId = UUID.randomUUID();
         insertIssuerAndRoute(issuerId, "497010", 3000);
+        String reversalPath = "/api/issuer/authorizations/" + transactionId + "/reversal";
 
         fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
                 .willReturn(aResponse()
@@ -340,6 +343,14 @@ class SwitchAuthorizationFlowIntegrationTest {
                                  "maskedPan":"497010******1234",
                                  "respondedAt":"2026-12-17T10:00:01Z"}
                                 """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo(reversalPath))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"ANNULEE",
+                                 "respondedAt":"2026-12-17T10:00:05Z"}
+                                """.formatted(transactionId))));
 
         long started = System.nanoTime();
         mvc.perform(post("/api/switch/authorizations")
@@ -354,12 +365,76 @@ class SwitchAuthorizationFlowIntegrationTest {
         assertThat(elapsedMs).isBetween(2500L, 3800L);
         issuerStub.verify(1, postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
                 .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString()))));
+        issuerStub.verify(1, postRequestedFor(urlEqualTo(reversalPath))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString())));
         assertThat(jdbc.queryForObject(
                 "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
                 .isEqualTo("REFUSEE");
         assertThat(jdbc.queryForObject(
                 "SELECT refusal_code FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
                 .isEqualTo("BANQUE_INDISPONIBLE");
+    }
+
+    @Test
+    void issuerTimeoutSendsReversalWithSameTransactionIdAndRetriesOnlyTheReversal() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010", 3000);
+        String reversalPath = "/api/issuer/authorizations/" + transactionId + "/reversal";
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withFixedDelay(4000)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE",
+                                 "authorizationCode":"TOO-LATE",
+                                 "maskedPan":"497010******1234",
+                                 "respondedAt":"2026-12-17T10:00:01Z"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo(reversalPath))
+                .inScenario("reversal retry")
+                .whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(503))
+                .willSetStateTo("retry"));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo(reversalPath))
+                .inScenario("reversal retry")
+                .whenScenarioStateIs("retry")
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"ANNULEE",
+                                 "respondedAt":"2026-12-17T10:00:05Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("REFUSEE"))
+                .andExpect(jsonPath("$.refusalCode").value("BANQUE_INDISPONIBLE"));
+
+        issuerStub.verify(1, postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString()))));
+        issuerStub.verify(2, postRequestedFor(urlEqualTo(reversalPath))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString())));
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM reversals WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("CONFIRMED");
+        assertThat(jdbc.queryForObject(
+                "SELECT attempts FROM reversals WHERE transaction_id = ?", Integer.class, transactionId))
+                .isEqualTo(2);
     }
 
     private void insertIssuerAndRoute(UUID issuerId, String bin) {

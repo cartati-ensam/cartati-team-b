@@ -66,6 +66,10 @@ cartati:
     failure-rate-threshold: 50
     wait-duration-in-open-state: 30s
     permitted-calls-in-half-open-state: 2
+  issuer-reversal:
+    # Retries apply only to the idempotent reversal, never to authorization.
+    max-attempts: ${ISSUER_REVERSAL_MAX_ATTEMPTS:3}
+    retry-delay: ${ISSUER_REVERSAL_RETRY_DELAY:100ms}
   downstream:
     fraud:
       # Local WireMock uses http://localhost:9003; shared Compose uses fraud-service:8089.

@@ -11,6 +11,7 @@ import com.cartati.switching.routing.dto.AuthorizationRequest;
 import com.cartati.switching.routing.dto.AuthorizationResponse;
 import com.cartati.switching.routing.dto.FraudEvaluationRequest;
 import com.cartati.switching.routing.dto.FraudEvaluationResponse;
+import com.cartati.switching.routing.exception.IssuerAuthorizationTimeoutException;
 import com.cartati.switching.routing.exception.UnknownBinException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -39,6 +40,7 @@ public class SwitchAuthorizationService {
     private final BinRoutingService binRoutingService;
     private final FraudClient fraudClient;
     private final IssuerClient issuerClient;
+    private final ReversalService reversalService;
     private final TransactionJournalService journal;
     private final ObjectMapper objectMapper;
     private final SecretKeySpec panHashKey;
@@ -46,12 +48,14 @@ public class SwitchAuthorizationService {
     public SwitchAuthorizationService(BinRoutingService binRoutingService,
                                        FraudClient fraudClient,
                                        IssuerClient issuerClient,
+                                       ReversalService reversalService,
                                        TransactionJournalService journal,
                                        ObjectMapper objectMapper,
                                        @Value("${cartati.pan-hash-key}") String panHashKey) {
         this.binRoutingService = binRoutingService;
         this.fraudClient = fraudClient;
         this.issuerClient = issuerClient;
+        this.reversalService = reversalService;
         this.journal = journal;
         this.objectMapper = objectMapper;
         this.panHashKey = decodePanHashKey(panHashKey);
@@ -131,9 +135,17 @@ public class SwitchAuthorizationService {
             AuthorizationResponse issuerResponse;
             try {
                 issuerResponse = issuerClient.authorize(route, request);
+            } catch (IssuerAuthorizationTimeoutException exception) {
+                LOG.warn("issuer-service authorization timed out; sending reversal");
+                try {
+                    reversalService.reverseAfterAuthorizationTimeout(route, request.transactionId());
+                } catch (RestClientException reversalException) {
+                    LOG.error("issuer-service reversal failed after all retries", reversalException);
+                }
+                journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
+                        RefusalCode.BANQUE_INDISPONIBLE, fraudDecision, Instant.now());
+                return refused(request, RefusalCode.BANQUE_INDISPONIBLE, maskedPan);
             } catch (RestClientException exception) {
-                // Automatic reversal belongs to the dedicated timeout/reversal work. This
-                // first CFL-68 slice returns the contract's safe refusal for an unavailable issuer.
                 LOG.warn("issuer-service unavailable; refusing transaction");
                 journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
                         RefusalCode.BANQUE_INDISPONIBLE, fraudDecision, Instant.now());
