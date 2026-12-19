@@ -53,3 +53,10 @@ management:
 logging:
   pattern:
     level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},txn=%X{transactionId:-}]"
+
+
+cartati:
+  token:
+    encryption-key: ${TOKEN_ENCRYPTION_KEY:}   # base64, 32 octets : openssl rand -base64 32 (jamais dans le code)
+    ttl-days: 365
+
