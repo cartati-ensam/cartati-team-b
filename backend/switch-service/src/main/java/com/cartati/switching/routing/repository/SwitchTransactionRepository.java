@@ -1,5 +1,6 @@
 package com.cartati.switching.routing.repository;
 
+import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.domain.SwitchTransactionEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -7,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public interface SwitchTransactionRepository extends JpaRepository<SwitchTransactionEntity, UUID> {
@@ -35,4 +37,18 @@ public interface SwitchTransactionRepository extends JpaRepository<SwitchTransac
                        @Param("requestFingerprint") String requestFingerprint,
                        @Param("requestAt") Instant requestAt,
                        @Param("createdAt") Instant createdAt);
+
+    /** Atomically captures only an authorized transaction. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            UPDATE switch_transactions
+               SET status = 'CAPTUREE', response_at = :capturedAt, version = version + 1
+             WHERE transaction_id = :transactionId
+               AND status = 'AUTORISEE'
+            """, nativeQuery = true)
+    int captureIfAuthorized(@Param("transactionId") UUID transactionId,
+                            @Param("capturedAt") Instant capturedAt);
+
+    List<SwitchTransactionEntity> findByStatusAndResponseAtGreaterThanEqualAndResponseAtLessThanOrderByResponseAtAsc(
+            TransactionStatus status, Instant fromInclusive, Instant toExclusive);
 }

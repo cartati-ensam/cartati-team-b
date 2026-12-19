@@ -5,6 +5,8 @@ import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.domain.MessageDirection;
 import com.cartati.switching.routing.domain.SwitchMessageEntity;
 import com.cartati.switching.routing.domain.SwitchTransactionEntity;
+import com.cartati.switching.routing.exception.InvalidStatusTransitionException;
+import com.cartati.switching.routing.exception.UnknownTransactionException;
 import com.cartati.switching.routing.repository.SwitchMessageRepository;
 import com.cartati.switching.routing.repository.SwitchTransactionRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -91,6 +95,59 @@ public class TransactionJournalService {
     public java.util.Optional<SwitchTransactionEntity> findTransaction(UUID transactionId) {
         Objects.requireNonNull(transactionId, "transactionId");
         return transactionRepository.findById(transactionId);
+    }
+
+    /**
+     * Atomically marks an authorized payment as captured. A retry after the first successful
+     * update reads the already-captured row and returns it unchanged.
+     */
+    @Transactional
+    public SwitchTransactionEntity capture(UUID transactionId) {
+        Objects.requireNonNull(transactionId, "transactionId");
+        SwitchTransactionEntity current = transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new UnknownTransactionException(transactionId));
+        if (current.getStatus() == TransactionStatus.CAPTUREE) {
+            return current;
+        }
+        if (current.getStatus() != TransactionStatus.AUTORISEE) {
+            throw new InvalidStatusTransitionException(transactionId, current.getStatus());
+        }
+
+        Instant capturedAt = Instant.now();
+        int updated = transactionRepository.captureIfAuthorized(transactionId, capturedAt);
+        if (updated == 0) {
+            SwitchTransactionEntity afterConcurrentUpdate = transactionRepository.findById(transactionId)
+                    .orElseThrow(() -> new UnknownTransactionException(transactionId));
+            if (afterConcurrentUpdate.getStatus() == TransactionStatus.CAPTUREE) {
+                return afterConcurrentUpdate;
+            }
+            throw new InvalidStatusTransitionException(transactionId, afterConcurrentUpdate.getStatus());
+        }
+        return transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new UnknownTransactionException(transactionId));
+    }
+
+    /** Read model exposed to the clearing module through routing's service package. */
+    public record CapturedTransaction(UUID transactionId, String acquirerId, UUID issuerId,
+                                      long amountMinor, String cardBin, String panMasked,
+                                      Instant capturedAt) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<CapturedTransaction> findCapturedTransactions(LocalDate businessDate) {
+        Objects.requireNonNull(businessDate, "businessDate");
+        Instant fromInclusive = businessDate.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant toExclusive = businessDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        return transactionRepository
+                .findByStatusAndResponseAtGreaterThanEqualAndResponseAtLessThanOrderByResponseAtAsc(
+                        TransactionStatus.CAPTUREE, fromInclusive, toExclusive)
+                .stream()
+                .map(transaction -> new CapturedTransaction(
+                        transaction.getTransactionId(), transaction.getAcquirerId(),
+                        transaction.getIssuerId(), transaction.getAmountMinor(),
+                        transaction.getCardBin(), transaction.getPanMasked(),
+                        transaction.getResponseAt()))
+                .toList();
     }
 
     /** Waits for the first request to publish its stored response, without calling downstream again. */

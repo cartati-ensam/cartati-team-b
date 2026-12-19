@@ -2,6 +2,7 @@ package com.cartati.switching.routing;
 
 import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.dto.AuthorizationResponse;
+import com.cartati.switching.routing.service.CaptureService;
 import com.cartati.switching.routing.service.SwitchAuthorizationService;
 import com.cartati.switching.routing.web.SwitchAuthorizationController;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,9 @@ class SwitchAuthorizationControllerTest {
 
     @MockBean
     private SwitchAuthorizationService authorizations;
+
+    @MockBean
+    private CaptureService captures;
 
     @Test
     void exposesThePublicSwitchAuthorizationEndpoint() throws Exception {
