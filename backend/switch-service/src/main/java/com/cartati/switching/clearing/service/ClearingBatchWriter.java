@@ -16,14 +16,17 @@ public class ClearingBatchWriter {
 
     private final ClearingBatchRepository batches;
     private final ClearingItemRepository items;
+    private final ClearingOutbox outbox;                                          // AJOUT 1
 
-    public ClearingBatchWriter(ClearingBatchRepository batches, ClearingItemRepository items) {
+    public ClearingBatchWriter(ClearingBatchRepository batches, ClearingItemRepository items,
+                               ClearingOutbox outbox) {                           // AJOUT 2
         this.batches = batches;
         this.items = items;
+        this.outbox = outbox;
     }
 
     /**
-     * Lot + lignes dans UNE transaction. Tout est validé AVANT d'écrire : un fichier faux est pire que pas de fichier.
+     * Lot + lignes + événement dans UNE transaction. Tout est validé AVANT d'écrire.
      * Les messages d'erreur ne contiennent jamais de numéro de carte.
      */
     @Transactional
@@ -41,6 +44,7 @@ public class ClearingBatchWriter {
         batches.saveAndFlush(batch);                 // UNIQUE (clearing_date) : l'erreur remonte ici
         items.saveAll(sorted.stream().map(l -> new ClearingItem(batch.getId(), l)).toList());
         items.flush();                               // UNIQUE (operation_id, item_type)
+        outbox.recordFileReady(batch);               // AJOUT 3 : dans la même transaction
         return batch;
     }
 

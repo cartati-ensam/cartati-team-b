@@ -27,10 +27,10 @@ public class ClearingFileService {
     /** Le fichier est reconstruit depuis la base, jamais recalculé : mêmes octets à chaque appel. */
     @Transactional(readOnly = true)
     public Optional<ClearingFile> findByDate(LocalDate date) {
-        return batches.findByClearingDate(date).map(this::build);
+        return batches.findByClearingDate(date).map(this::buildFile);
     }
 
-    private ClearingFile build(ClearingBatch batch) {
+    public ClearingFile buildFile(ClearingBatch batch) {
         List<ClearingItem> stored = items.findByBatchId(batch.getId()).stream()
             .sorted(Comparator.comparing((ClearingItem i) -> i.getOperationId().toString())
                 .thenComparing(i -> i.getItemType().name()))
