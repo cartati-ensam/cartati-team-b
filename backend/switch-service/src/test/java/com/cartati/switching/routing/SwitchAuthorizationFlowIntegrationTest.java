@@ -315,9 +315,60 @@ class SwitchAuthorizationFlowIntegrationTest {
         assertThat(journal).doesNotContain("4979991234561234", "\"cvv\":\"123\"");
     }
 
+    @Test
+    void issuerTimeoutAtThreeSecondsReturnsBanqueIndisponibleWithoutRetryingAuthorization() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010", 3000);
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withFixedDelay(4000)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE",
+                                 "authorizationCode":"TOO-LATE",
+                                 "maskedPan":"497010******1234",
+                                 "respondedAt":"2026-12-17T10:00:01Z"}
+                                """.formatted(transactionId))));
+
+        long started = System.nanoTime();
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("REFUSEE"))
+                .andExpect(jsonPath("$.refusalCode").value("BANQUE_INDISPONIBLE"));
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(elapsedMs).isBetween(2500L, 3800L);
+        issuerStub.verify(1, postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString()))));
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("REFUSEE");
+        assertThat(jdbc.queryForObject(
+                "SELECT refusal_code FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("BANQUE_INDISPONIBLE");
+    }
+
     private void insertIssuerAndRoute(UUID issuerId, String bin) {
+        insertIssuerAndRoute(issuerId, bin, 2000);
+    }
+
+    private void insertIssuerAndRoute(UUID issuerId, String bin, int timeoutMs) {
         jdbc.update("INSERT INTO issuers (id, name, base_url, timeout_ms) VALUES (?, ?, ?, ?)",
-                issuerId, "issuer-test", issuerStub.baseUrl(), 2000);
+                issuerId, "issuer-test", issuerStub.baseUrl(), timeoutMs);
         jdbc.update("INSERT INTO bin_routes (bin_prefix, issuer_id) VALUES (?, ?)", bin, issuerId);
     }
 

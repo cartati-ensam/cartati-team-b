@@ -56,6 +56,16 @@ logging:
 
 cartati:
   pan-hash-key: ${PAN_HASH_KEY}
+  # Issuer resilience: one authorization attempt only. The switch waits at most 3 s;
+  # a timeout or an open circuit is handled as BANQUE_INDISPONIBLE by the service layer.
+  # The automatic reversal is the separate CFL-86 flow and keeps the same transactionId.
+  issuer-resilience:
+    timeout-duration: 3s
+    sliding-window-size: 10
+    minimum-number-of-calls: 5
+    failure-rate-threshold: 50
+    wait-duration-in-open-state: 30s
+    permitted-calls-in-half-open-state: 2
   downstream:
     fraud:
       # Local WireMock uses http://localhost:9003; shared Compose uses fraud-service:8089.

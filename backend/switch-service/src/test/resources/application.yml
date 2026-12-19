@@ -1,3 +1,10 @@
 cartati:
   # Test-only key: Base64 encoding of 32 bytes. Never use this value outside tests.
   pan-hash-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+  issuer-resilience:
+    timeout-duration: 3s
+    sliding-window-size: 10
+    minimum-number-of-calls: 5
+    failure-rate-threshold: 50
+    wait-duration-in-open-state: 30s
+    permitted-calls-in-half-open-state: 2
