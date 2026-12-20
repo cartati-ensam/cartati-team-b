@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Objects;
 
@@ -92,7 +93,8 @@ public class RefundService {
 
             SwitchRefundEntity pending = new SwitchRefundEntity(
                     request.refundId(), request.transactionId(), transaction.getIssuerId(),
-                    request.amountMinor(), RefundStatus.PENDING, fingerprint, Instant.now());
+                    request.amountMinor(), RefundStatus.PENDING, fingerprint,
+                    Instant.now().truncatedTo(ChronoUnit.MICROS));
             refundRepository.saveAndFlush(pending);
             pending.setStatus(RefundStatus.SENT);
             refundRepository.saveAndFlush(pending);
