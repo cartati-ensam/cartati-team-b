@@ -33,6 +33,9 @@ public class SwitchTransactionEntity {
     @Column(name = "amount_cents", nullable = false)
     private long amountMinor;
 
+    @Column(name = "currency", nullable = false, length = 3)
+    private String currency = "MAD";
+
     @Column(name = "card_bin", nullable = false, length = 6)
     private String cardBin;
 
@@ -105,6 +108,14 @@ public class SwitchTransactionEntity {
 
     public long getAmountMinor() {
         return amountMinor;
+    }
+
+    public String getCurrency() {
+        return currency;
+    }
+
+    public void setCurrency(String currency) {
+        this.currency = currency;
     }
 
     public String getCardBin() {

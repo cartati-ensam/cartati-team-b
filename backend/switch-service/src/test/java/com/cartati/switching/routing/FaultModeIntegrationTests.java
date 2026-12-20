@@ -108,6 +108,79 @@ class FaultModeIntegrationTests {
     }
 
     @Test
+    void exposesPaginatedJournalWithSafeFieldsAndFilters() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        insertIssuerAndRoute("497010", 2000);
+        stubFraudAllow(transactionId);
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE",
+                                 "authorizationCode":"AUTH-JOURNAL","respondedAt":"2026-12-19T10:00:01Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/admin/fault-mode/journal")
+                        .param("transactionId", transactionId.toString())
+                        .param("status", "AUTORISEE")
+                        .param("page", "0")
+                        .param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.content[0].maskedPan").value("497010******1234"))
+                .andExpect(jsonPath("$.content[0].amountMinor").value(1250))
+                .andExpect(jsonPath("$.content[0].currency").value("MAD"))
+                .andExpect(jsonPath("$.content[0].status").value("AUTORISEE"))
+                .andExpect(jsonPath("$.content[0].reversalSent").value(false))
+                .andExpect(jsonPath("$.content[0].receivedAt").isNotEmpty())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1));
+    }
+
+    @Test
+    void exposesAppliedFaultAndNeverReturnsTheFullPan() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        insertIssuerAndRoute("497010", 2000);
+        enable(FaultType.BANQUE_INDISPONIBLE, "{\"enabled\":true}");
+        stubFraudAllow(transactionId);
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REFUSEE"));
+
+        String body = mvc.perform(get("/api/admin/fault-mode/journal")
+                        .param("transactionId", transactionId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].fault").value("BANQUE_INDISPONIBLE"))
+                .andExpect(jsonPath("$.content[0].status").value("REFUSEE"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertThat(body).doesNotContain("4970101234561234").doesNotContain("\"cvv\"");
+    }
+
+    @Test
+    void rejectsInvalidJournalPageSize() throws Exception {
+        mvc.perform(get("/api/admin/fault-mode/journal")
+                        .param("page", "0")
+                        .param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FAULT_SETTING"));
+    }
+
+    @Test
     void enablesDisablesEveryFaultAndResetTurnsEverythingOff() throws Exception {
         for (FaultType type : FaultType.values()) {
             mvc.perform(put("/api/admin/fault-mode/{faultType}", type)

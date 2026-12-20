@@ -102,6 +102,7 @@ public class SwitchAuthorizationService {
                 var opened = journal.openOrGetTransaction(
                         request.transactionId(), request.transactionId().toString(), effectiveAcquirer,
                         null, request.amountMinor(), bin, maskedPan, requestFingerprint);
+                journal.updateCurrency(request.transactionId(), request.currency());
                 assertSameRequest(opened.transaction(), requestFingerprint, request, effectiveAcquirer,
                         bin, maskedPan);
                 if (!opened.created()) {
@@ -123,6 +124,7 @@ public class SwitchAuthorizationService {
             var opened = journal.openOrGetTransaction(
                     request.transactionId(), request.transactionId().toString(), effectiveAcquirer,
                     route.issuerId(), request.amountMinor(), bin, maskedPan, requestFingerprint);
+            journal.updateCurrency(request.transactionId(), request.currency());
             var transaction = opened.transaction();
             assertSameRequest(transaction, requestFingerprint, request, effectiveAcquirer, bin, maskedPan);
             if (!opened.created()) {

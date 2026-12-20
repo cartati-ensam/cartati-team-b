@@ -1,8 +1,10 @@
 package com.cartati.switching.routing.web;
 
 import com.cartati.switching.routing.dto.FaultModeState;
+import com.cartati.switching.routing.dto.JournalPage;
 import com.cartati.switching.routing.dto.FaultSettingRequest;
 import com.cartati.switching.routing.dto.FaultType;
+import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.exception.FaultSettingException;
 import com.cartati.switching.routing.service.FaultModeService;
 import jakarta.validation.Valid;
@@ -14,9 +16,12 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 /**
  * Teacher fault-mode contract. ENSEIGNANT access is enforced by the gateway before this
@@ -35,6 +40,19 @@ public class FaultModeController {
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public FaultModeState getFaultMode() {
         return faultModeService.state();
+    }
+
+    @GetMapping(path = "/journal", produces = MediaType.APPLICATION_JSON_VALUE)
+    public JournalPage getJournal(
+            @RequestParam(required = false) UUID transactionId,
+            @RequestParam(required = false) TransactionStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new FaultSettingException("page must be >= 0 and size must be between 1 and 100");
+        }
+        return faultModeService.journal(transactionId, status,
+                PageRequest.of(page, size, Sort.unsorted()));
     }
 
     @DeleteMapping(produces = MediaType.APPLICATION_JSON_VALUE)
