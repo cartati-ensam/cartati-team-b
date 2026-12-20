@@ -21,7 +21,7 @@ permissions:
 env:
   # Contracts used by the contract tests: a tag, never main, so that a change in cartati-platform
   # cannot break this pipeline overnight. Bump it on purpose, in a PR linked to a Jira ticket.
-  CONTRACTS_REF: contracts-sprint-2.2
+  CONTRACTS_REF: contracts-sprint-3
 
 jobs:
   service:

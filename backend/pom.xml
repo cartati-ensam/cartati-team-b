@@ -33,7 +33,7 @@
         <openapi-generator.version>7.8.0</openapi-generator.version>
         <cartati-common.version>1.1.0</cartati-common.version>
         <!-- Bump deliberately, in a PR linked to a Jira ticket -->
-        <contracts.version>contracts-sprint-2.2</contracts.version>
+        <contracts.version>contracts-sprint-3</contracts.version>
         <contracts.base-url>https://raw.githubusercontent.com/cartati-ensam/cartati-platform/${contracts.version}/contracts</contracts.base-url>
     </properties>
 

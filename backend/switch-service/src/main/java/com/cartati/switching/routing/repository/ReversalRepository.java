@@ -9,4 +9,6 @@ import java.util.UUID;
 public interface ReversalRepository extends JpaRepository<ReversalEntity, UUID> {
 
     Optional<ReversalEntity> findByTransactionId(UUID transactionId);
+
+    boolean existsByTransactionId(UUID transactionId);
 }

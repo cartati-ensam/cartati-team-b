@@ -2,17 +2,21 @@ package com.cartati.switching.routing.service;
 
 import com.cartati.switching.routing.domain.FaultRuleEntity;
 import com.cartati.switching.routing.domain.FaultRuleMode;
+import com.cartati.switching.routing.domain.MessageDirection;
 import com.cartati.switching.routing.dto.FaultModeState;
 import com.cartati.switching.routing.dto.FaultSettingRequest;
 import com.cartati.switching.routing.dto.FaultSettingView;
 import com.cartati.switching.routing.dto.FaultType;
+import com.cartati.switching.routing.dto.JournalPage;
 import com.cartati.switching.routing.exception.FaultSettingException;
 import com.cartati.switching.routing.repository.FaultRuleRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,11 +45,17 @@ public class FaultModeService {
             FaultType.MESSAGE_DUPLIQUE);
 
     private final FaultRuleRepository faultRuleRepository;
+    private final TransactionJournalService journal;
+    private final ObjectMapper objectMapper;
     private final ObservationRegistry observationRegistry;
 
     public FaultModeService(FaultRuleRepository faultRuleRepository,
+                            TransactionJournalService journal,
+                            ObjectMapper objectMapper,
                             ObjectProvider<ObservationRegistry> observationRegistry) {
         this.faultRuleRepository = faultRuleRepository;
+        this.journal = journal;
+        this.objectMapper = objectMapper;
         this.observationRegistry = observationRegistry.getIfAvailable(ObservationRegistry::create);
     }
 
@@ -69,6 +79,13 @@ public class FaultModeService {
                     enabled && type == FaultType.BANQUE_LENTE ? rule.getDelayMs() : 0));
         }
         return new FaultSnapshot(settings);
+    }
+
+    @Transactional(readOnly = true)
+    public JournalPage journal(UUID transactionId,
+                               com.cartati.common.status.TransactionStatus status,
+                               Pageable pageable) {
+        return journal.findJournal(transactionId, status, pageable);
     }
 
     @Transactional
@@ -119,6 +136,9 @@ public class FaultModeService {
                     .lowCardinalityKeyValue("fault", type.name())
                     .highCardinalityKeyValue("transactionId", transactionId.toString())
                     .observe(() -> LOG.warn("fault={} applied to issuer authorization", type));
+            journal.recordMessage(transactionId, MessageDirection.OUTBOUND,
+                    "fault.applied", "switch", objectMapper.createObjectNode()
+                            .put("fault", type.name()), null);
         });
     }
 

@@ -6,6 +6,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
@@ -57,6 +59,17 @@ public interface SwitchTransactionRepository extends JpaRepository<SwitchTransac
             """, nativeQuery = true)
     int captureIfAuthorized(@Param("transactionId") UUID transactionId,
                             @Param("capturedAt") Instant capturedAt);
+
+    @Query("""
+            select t from SwitchTransactionEntity t
+             where (:transactionId is null or t.transactionId = :transactionId)
+               and (:status is null or t.status = :status)
+             order by t.requestAt desc, t.transactionId desc
+            """)
+    Page<SwitchTransactionEntity> findJournal(
+            @Param("transactionId") UUID transactionId,
+            @Param("status") TransactionStatus status,
+            Pageable pageable);
 
     List<SwitchTransactionEntity> findByStatusAndResponseAtGreaterThanEqualAndResponseAtLessThanOrderByResponseAtAsc(
             TransactionStatus status, Instant fromInclusive, Instant toExclusive);
