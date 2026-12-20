@@ -97,11 +97,18 @@ class RefundIntegrationTests {
     }
 
     @Test
-    void routesRefundToTheIssuerSelectedByTheTransactionBin() throws Exception {
+    void routesRefundToTheIssuerRecordedAtAuthorizationEvenIfBinRouteChanges() throws Exception {
         UUID issuerATransaction = capturedTransaction(10_000, "497010", issuerStub);
         UUID issuerBTransaction = capturedTransaction(10_000, "497011", secondIssuerStub);
         UUID issuerARefund = UUID.randomUUID();
         UUID issuerBRefund = UUID.randomUUID();
+
+        UUID issuerA = issuerIdFor(issuerATransaction);
+        UUID issuerB = issuerIdFor(issuerBTransaction);
+        jdbcTemplate.update("UPDATE bin_routes SET issuer_id = ? WHERE bin_prefix = ?",
+                issuerB, "497010");
+        jdbcTemplate.update("UPDATE bin_routes SET issuer_id = ? WHERE bin_prefix = ?",
+                issuerA, "497011");
 
         stubRefund(issuerStub, issuerARefund, issuerATransaction, 1_000, "REMBOURSEE", null);
         stubRefund(secondIssuerStub, issuerBRefund, issuerBTransaction, 1_000, "REMBOURSEE", null);
@@ -317,6 +324,12 @@ class RefundIntegrationTests {
                 "INSERT INTO bin_routes (bin_prefix, issuer_id, active) VALUES (?, ?, ?)",
                 bin, issuerId, true);
         return issuerId;
+    }
+
+    private UUID issuerIdFor(UUID transactionId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT issuer_id FROM switch_transactions WHERE transaction_id = ?",
+                UUID.class, transactionId);
     }
 
     private void stubRefund(UUID refundId, UUID transactionId, long amountMinor,

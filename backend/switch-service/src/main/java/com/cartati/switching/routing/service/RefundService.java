@@ -14,7 +14,6 @@ import com.cartati.switching.routing.dto.IssuerRefundResponse;
 import com.cartati.switching.routing.exception.IssuerRefundRejectedException;
 import com.cartati.switching.routing.exception.InvalidRefundStatusException;
 import com.cartati.switching.routing.exception.RefundExceedsPaymentException;
-import com.cartati.switching.routing.exception.UnknownBinException;
 import com.cartati.switching.routing.exception.UnknownTransactionException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -83,16 +82,16 @@ public class RefundService {
                 throw new RefundExceedsPaymentException(request.transactionId());
             }
 
-            IssuerRoute route;
-            try {
-                // The original masked PAN is not sent again: only the stored BIN chooses the issuer.
-                route = binRoutingService.route(transaction.getCardBin());
-            } catch (UnknownBinException exception) {
-                return refuseBankUnavailable(request, "No active issuer route for the stored BIN");
+            // The BIN selected the issuer during authorization. The issuer identity is now
+            // frozen on the transaction so a later BIN-route change cannot redirect the refund.
+            IssuerRoute route = binRoutingService.findActiveRouteByIssuerId(transaction.getIssuerId())
+                    .orElse(null);
+            if (route == null) {
+                return refuseBankUnavailable(request, "No active issuer route for the recorded issuer");
             }
 
             SwitchRefundEntity pending = new SwitchRefundEntity(
-                    request.refundId(), request.transactionId(), route.issuerId(),
+                    request.refundId(), request.transactionId(), transaction.getIssuerId(),
                     request.amountMinor(), RefundStatus.PENDING, fingerprint, Instant.now());
             refundRepository.saveAndFlush(pending);
             pending.setStatus(RefundStatus.SENT);

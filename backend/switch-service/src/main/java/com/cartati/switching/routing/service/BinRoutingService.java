@@ -9,7 +9,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.UUID;
 
 @Service
 public class BinRoutingService {
@@ -36,6 +38,19 @@ public class BinRoutingService {
                 .orElseThrow(() -> new UnknownBinException(binPrefix));
 
         return new IssuerRoute(issuer.getId(), issuer.getBaseUrl(), issuer.getTimeoutMs());
+    }
+
+    /**
+     * Resolves the issuer selected when the payment was authorized.
+     * Refunds must use this stable issuer identity instead of re-evaluating a mutable BIN route.
+     */
+    @Transactional(readOnly = true)
+    public Optional<IssuerRoute> findActiveRouteByIssuerId(UUID issuerId) {
+        if (issuerId == null) {
+            return Optional.empty();
+        }
+        return issuerRepository.findByIdAndActiveTrue(issuerId)
+                .map(issuer -> new IssuerRoute(issuer.getId(), issuer.getBaseUrl(), issuer.getTimeoutMs()));
     }
 
     private void validateBin(String binPrefix) {
