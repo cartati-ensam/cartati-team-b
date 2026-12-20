@@ -42,7 +42,7 @@ com.cartati.switching                      com.cartati.fraud
 
 ## Frontend
 
-No frontend. The optional "mode panne" page for the teacher can go in `frontend/` later.
+The teacher's optional "mode panne" page is provided in `frontend/switch-admin/`.
 
 ## Run locally
 

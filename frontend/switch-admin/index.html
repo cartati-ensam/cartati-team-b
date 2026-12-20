@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Switch Admin — Mode panne et journal</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="container">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">CARTATI · Team B · P3</p>
+        <h1>Administration du switch</h1>
+        <p class="subtitle">Contrôle des scénarios de panne et consultation du journal.</p>
+      </div>
+      <span class="role-badge">ENSEIGNANT</span>
+    </header>
+
+    <section class="panel" aria-labelledby="fault-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="fault-title">Mode panne</h2>
+          <p>Les changements s’appliquent à la prochaine autorisation.</p>
+        </div>
+        <button id="reset-faults" class="secondary" type="button">Désactiver toutes les pannes</button>
+      </div>
+      <div id="faults" class="fault-grid" aria-live="polite"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="journal-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="journal-title">Journal des transactions</h2>
+          <p>Les données affichées sont celles du contrat, avec PAN masqué.</p>
+        </div>
+      </div>
+
+      <form id="journal-filters" class="filters">
+        <label>
+          transactionId
+          <input id="transaction-id" type="text" inputmode="uuid" placeholder="UUID (facultatif)">
+        </label>
+        <label>
+          Statut
+          <select id="status">
+            <option value="">Tous</option>
+            <option>EN_ATTENTE</option>
+            <option>OTP_REQUIRED</option>
+            <option>AUTORISEE</option>
+            <option>REFUSEE</option>
+            <option>ANNULEE</option>
+            <option>CAPTUREE</option>
+            <option>REMBOURSEE</option>
+          </select>
+        </label>
+        <label>
+          Taille
+          <select id="size">
+            <option>10</option>
+            <option selected>20</option>
+            <option>50</option>
+            <option>100</option>
+          </select>
+        </label>
+        <button class="primary" type="submit">Rechercher</button>
+      </form>
+
+      <div id="journal-message" class="message" role="status" aria-live="polite"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+          <tr>
+            <th>Reçue le</th>
+            <th>Transaction</th>
+            <th>PAN masqué</th>
+            <th>Montant</th>
+            <th>Statut</th>
+            <th>Fraude</th>
+            <th>Latence issuer</th>
+            <th>Reversal</th>
+            <th>Panne</th>
+          </tr>
+          </thead>
+          <tbody id="journal-body"></tbody>
+        </table>
+      </div>
+      <div class="pagination">
+        <button id="previous-page" class="secondary" type="button">Précédent</button>
+        <span id="page-label">Page 1</span>
+        <button id="next-page" class="secondary" type="button">Suivant</button>
+      </div>
+    </section>
+
+    <p class="security-note">Accès via le gateway réservé au rôle ENSEIGNANT. Cette page ne demande ni PAN complet, ni CVV, ni OTP.</p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

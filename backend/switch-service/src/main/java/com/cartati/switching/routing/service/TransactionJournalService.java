@@ -5,8 +5,12 @@ import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.domain.MessageDirection;
 import com.cartati.switching.routing.domain.SwitchMessageEntity;
 import com.cartati.switching.routing.domain.SwitchTransactionEntity;
+import com.cartati.switching.routing.dto.FaultType;
+import com.cartati.switching.routing.dto.JournalLine;
+import com.cartati.switching.routing.dto.JournalPage;
 import com.cartati.switching.routing.exception.InvalidStatusTransitionException;
 import com.cartati.switching.routing.exception.UnknownTransactionException;
+import com.cartati.switching.routing.repository.ReversalRepository;
 import com.cartati.switching.routing.repository.SwitchMessageRepository;
 import com.cartati.switching.routing.repository.SwitchTransactionRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,6 +20,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -32,6 +38,7 @@ public class TransactionJournalService {
 
     private final SwitchTransactionRepository transactionRepository;
     private final SwitchMessageRepository messageRepository;
+    private final ReversalRepository reversalRepository;
     private final MaskedPayloadFactory maskedPayloadFactory;
 
     @PersistenceContext
@@ -39,9 +46,11 @@ public class TransactionJournalService {
 
     public TransactionJournalService(SwitchTransactionRepository transactionRepository,
                                      SwitchMessageRepository messageRepository,
+                                     ReversalRepository reversalRepository,
                                      MaskedPayloadFactory maskedPayloadFactory) {
         this.transactionRepository = transactionRepository;
         this.messageRepository = messageRepository;
+        this.reversalRepository = reversalRepository;
         this.maskedPayloadFactory = maskedPayloadFactory;
     }
 
@@ -95,6 +104,28 @@ public class TransactionJournalService {
     public java.util.Optional<SwitchTransactionEntity> findTransaction(UUID transactionId) {
         Objects.requireNonNull(transactionId, "transactionId");
         return transactionRepository.findById(transactionId);
+    }
+
+    @Transactional
+    public void updateCurrency(UUID transactionId, String currency) {
+        Objects.requireNonNull(transactionId, "transactionId");
+        Objects.requireNonNull(currency, "currency");
+        SwitchTransactionEntity transaction = transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new UnknownTransactionException(transactionId));
+        transaction.setCurrency(currency);
+        transactionRepository.save(transaction);
+    }
+
+    /** Returns the safe, paginated read model used by the teacher administration page. */
+    @Transactional(readOnly = true)
+    public JournalPage findJournal(UUID transactionId, TransactionStatus status, Pageable pageable) {
+        Page<SwitchTransactionEntity> transactions = transactionRepository.findJournal(
+                transactionId, status, pageable);
+        List<JournalLine> content = transactions.getContent().stream()
+                .map(this::toJournalLine)
+                .toList();
+        return new JournalPage(content, transactions.getNumber(), transactions.getSize(),
+                transactions.getTotalElements(), transactions.getTotalPages());
     }
 
     /** Locks the payment row while a refund checks the captured amount and routes the call. */
@@ -200,6 +231,53 @@ public class TransactionJournalService {
             LOG.info("switch message recorded direction={} peer={} type={} latencyMs={}",
                     direction, peer, messageType, latencyMs);
             return saved;
+        }
+    }
+
+    private JournalLine toJournalLine(SwitchTransactionEntity transaction) {
+        List<SwitchMessageEntity> messages = messageRepository
+                .findByTransactionIdOrderByCreatedAtAsc(transaction.getTransactionId());
+        Integer issuerLatency = messages.stream()
+                .filter(message -> message.getDirection() == MessageDirection.INBOUND)
+                .filter(message -> "issuer".equals(message.getPeer()))
+                .filter(message -> "authorization.response".equals(message.getMessageType()))
+                .map(SwitchMessageEntity::getLatencyMs)
+                .filter(Objects::nonNull)
+                .reduce((first, second) -> second)
+                .orElse(null);
+        FaultType fault = messages.stream()
+                .filter(message -> "fault.applied".equals(message.getMessageType()))
+                .map(SwitchMessageEntity::getPayloadMasked)
+                .map(payload -> payload.path("fault").asText(null))
+                .filter(Objects::nonNull)
+                .map(this::parseFaultType)
+                .filter(Objects::nonNull)
+                .reduce((first, second) -> second)
+                .orElse(null);
+        boolean reversalSent = reversalRepository.existsByTransactionId(transaction.getTransactionId())
+                || messages.stream().anyMatch(message ->
+                message.getDirection() == MessageDirection.OUTBOUND
+                        && message.getMessageType().startsWith("reversal."));
+        return new JournalLine(
+                transaction.getTransactionId(),
+                transaction.getPanMasked(),
+                null,
+                transaction.getAmountMinor(),
+                transaction.getCurrency(),
+                transaction.getStatus(),
+                transaction.getRefusalCode(),
+                transaction.getFraudDecision(),
+                issuerLatency,
+                reversalSent,
+                fault,
+                transaction.getRequestAt());
+    }
+
+    private FaultType parseFaultType(String value) {
+        try {
+            return FaultType.valueOf(value);
+        } catch (IllegalArgumentException exception) {
+            return null;
         }
     }
 
