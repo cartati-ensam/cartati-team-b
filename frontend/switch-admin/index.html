@@ -8,6 +8,28 @@
 </head>
 <body>
   <main class="container">
+    <section id="login-panel" class="panel login-panel" aria-labelledby="login-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="login-title">Connexion enseignant</h2>
+          <p>Connectez-vous pour accéder à l’administration du switch.</p>
+        </div>
+      </div>
+      <form id="login-form" class="login-form">
+        <label>
+          Téléphone
+          <input id="phone-number" type="tel" autocomplete="username" required>
+        </label>
+        <label>
+          Mot de passe
+          <input id="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button id="login-button" class="primary" type="submit">Se connecter</button>
+      </form>
+      <div id="login-message" class="message" role="alert" aria-live="polite"></div>
+    </section>
+
+    <div id="admin-content" hidden>
     <header class="page-header">
       <div>
         <p class="eyebrow">CARTATI · Team B · P3</p>
@@ -93,6 +115,7 @@
     </section>
 
     <p class="security-note">Accès via le gateway réservé au rôle ENSEIGNANT. Cette page ne demande ni PAN complet, ni CVV, ni OTP.</p>
+    </div>
   </main>
   <script src="app.js"></script>
 </body>

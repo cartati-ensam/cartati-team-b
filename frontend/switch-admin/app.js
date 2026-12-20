@@ -1,11 +1,12 @@
 /*
- * Small dependency-free admin page. It must be served behind the gateway so the
- * gateway can authenticate the ENSEIGNANT role and attach the trusted identity.
+ * Small dependency-free admin page. Authentication is performed through the
+ * gateway; the access token is kept in memory only and never logged.
  */
-const API_ROOT = "";
+const API_ROOT = "http://localhost:8080";
 const faultTypes = ["BANQUE_LENTE", "BANQUE_INDISPONIBLE", "REPONSE_PERDUE", "MESSAGE_DUPLIQUE"];
 let currentPage = 0;
 let totalPages = 0;
+let accessToken = "";
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,11 +16,37 @@ function showMessage(text, kind = "") {
   element.className = `message ${kind}`.trim();
 }
 
+function showLogin(message = "", kind = "") {
+  accessToken = "";
+  $("admin-content").hidden = true;
+  $("login-panel").hidden = false;
+  const element = $("login-message");
+  element.textContent = message;
+  element.className = `message ${kind}`.trim();
+}
+
+function showAdmin() {
+  $("login-panel").hidden = true;
+  $("admin-content").hidden = false;
+}
+
 async function api(path, options = {}) {
+  const headers = {
+    "Accept": "application/json",
+    ...(options.headers || {}),
+    ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
+  };
   const response = await fetch(`${API_ROOT}${path}`, {
     ...options,
-    headers: { "Accept": "application/json", ...(options.headers || {}) }
+    headers
   });
+  if (response.status === 401) {
+    showLogin("Session expirée. Veuillez vous reconnecter.", "error");
+    throw new Error("Session expirée");
+  }
+  if (response.status === 403) {
+    throw new Error("Accès réservé au rôle ENSEIGNANT.");
+  }
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
     try {
@@ -29,6 +56,51 @@ async function api(path, options = {}) {
     throw new Error(detail);
   }
   return response.json();
+}
+
+async function login(event) {
+  event.preventDefault();
+  const button = $("login-button");
+  const message = $("login-message");
+  button.disabled = true;
+  message.textContent = "";
+  message.className = "message";
+
+  try {
+    const response = await fetch(`${API_ROOT}/api/auth/login`, {
+      method: "POST",
+      headers: { "Accept": "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phoneNumber: $("phone-number").value.trim(),
+        password: $("password").value
+      })
+    });
+    if (response.status === 401) {
+      showLogin("Téléphone ou mot de passe incorrect.", "error");
+      return;
+    }
+    if (response.status === 403) {
+      showLogin("Accès réservé au rôle ENSEIGNANT.", "error");
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const result = await response.json();
+    if (typeof result.accessToken !== "string" || result.accessToken.length === 0) {
+      throw new Error("Réponse de connexion invalide");
+    }
+    accessToken = result.accessToken;
+    $("password").value = "";
+    showAdmin();
+    await Promise.all([loadFaults(), loadJournal()]);
+  } catch (error) {
+    accessToken = "";
+    message.textContent = `Connexion impossible : ${error.message}`;
+    message.className = "message error";
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderFaults(state) {
@@ -137,6 +209,7 @@ function formatDate(value) {
 }
 
 $("reset-faults").addEventListener("click", resetFaults);
+$("login-form").addEventListener("submit", login);
 $("journal-filters").addEventListener("submit", (event) => {
   event.preventDefault();
   currentPage = 0;
@@ -145,5 +218,4 @@ $("journal-filters").addEventListener("submit", (event) => {
 $("previous-page").addEventListener("click", () => { currentPage -= 1; loadJournal(); });
 $("next-page").addEventListener("click", () => { currentPage += 1; loadJournal(); });
 
-loadFaults();
-loadJournal();
+showLogin();

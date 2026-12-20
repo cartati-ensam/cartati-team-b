@@ -2,9 +2,11 @@
 
 Page légère d’administration du `switch-service` pour CFL-101.
 
-Elle doit être servie derrière `gateway-service`. Le gateway authentifie le JWT,
-refuse les rôles autres que `ENSEIGNANT`, puis route les appels vers `switch-service`.
-La page n’envoie donc pas elle-même `X-User-Id` et ne contacte jamais la base.
+Elle se connecte d’abord avec `POST /api/auth/login` via `gateway-service`, conserve
+le `accessToken` uniquement en mémoire, puis envoie `Authorization: Bearer <token>`
+pour chaque appel. La gateway refuse les rôles autres que `ENSEIGNANT`, puis route
+les appels vers `switch-service`. La page n’envoie donc pas elle-même `X-User-Id`
+et ne contacte jamais la base.
 
 Endpoints utilisés :
 
@@ -15,6 +17,12 @@ DELETE /api/admin/fault-mode
 GET    /api/admin/fault-mode/journal
 ```
 
-Pour un aperçu local sans serveur frontend, lancer un serveur statique depuis ce
-dossier, puis ouvrir la page avec une session authentifiée sur le gateway. Le
-proxy de développement devra rediriger `/api` vers `http://localhost:8080`.
+Pour un aperçu local, depuis la racine du dépôt, lancer :
+
+```bash
+npx serve -l 4201 frontend/switch-admin
+```
+
+Puis ouvrir `http://localhost:4201`. La page appelle directement la gateway sur
+`http://localhost:8080`; aucun proxy de développement n’est utilisé. La gateway
+doit autoriser `http://localhost:4201` dans ses origines CORS.
