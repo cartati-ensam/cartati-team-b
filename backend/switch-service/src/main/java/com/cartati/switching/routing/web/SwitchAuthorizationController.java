@@ -7,6 +7,7 @@ import com.cartati.switching.routing.service.CaptureService;
 import com.cartati.switching.routing.service.SwitchAuthorizationService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,5 +44,16 @@ public class SwitchAuthorizationController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     public AuthorizationResponse capture(@PathVariable UUID transactionId) {
         return captures.capture(transactionId);
+    }
+
+    @GetMapping(path = "/{transactionId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public AuthorizationResponse status(@PathVariable UUID transactionId) {
+        return authorizations.getAuthorizationStatus(transactionId);
+    }
+
+    @PostMapping(path = "/{transactionId}/reversal",
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public AuthorizationResponse reverse(@PathVariable UUID transactionId) {
+        return authorizations.reverse(transactionId);
     }
 }

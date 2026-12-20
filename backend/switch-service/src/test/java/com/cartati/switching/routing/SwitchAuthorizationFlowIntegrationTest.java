@@ -34,6 +34,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -139,6 +140,124 @@ class SwitchAuthorizationFlowIntegrationTest {
                 "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
                 String.class, transactionId);
         assertThat(journal).doesNotContain("4970101234561234", "\"cvv\":\"123\"", "panHash");
+    }
+
+    @Test
+    void exposesStatusAndReversesAnAuthorizedTransactionIdempotently() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-STATUS",
+                                 "respondedAt":"2026-12-17T10:00:01Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AUTORISEE"));
+
+        mvc.perform(get("/api/switch/authorizations/{transactionId}", transactionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("AUTORISEE"))
+                .andExpect(jsonPath("$.authorizationCode").value("AUTH-STATUS"));
+
+        String reversalPath = "/api/issuer/authorizations/" + transactionId + "/reversal";
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo(reversalPath))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"ANNULEE",
+                                 "respondedAt":"2026-12-17T10:00:02Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations/{transactionId}/reversal", transactionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("ANNULEE"))
+                .andExpect(jsonPath("$.maskedPan").value("497010******1234"));
+
+        mvc.perform(post("/api/switch/authorizations/{transactionId}/reversal", transactionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ANNULEE"));
+
+        issuerStub.verify(1, postRequestedFor(urlEqualTo(reversalPath))
+                .withHeader("X-Transaction-Id", equalTo(transactionId.toString())));
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM switch_transactions WHERE transaction_id = ?", String.class, transactionId))
+                .isEqualTo("ANNULEE");
+        String journal = jdbc.queryForObject(
+                "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages WHERE transaction_id = ?",
+                String.class, transactionId);
+        assertThat(journal).doesNotContain("4970101234561234", "\"cvv\":\"123\"");
+    }
+
+    @Test
+    void returnsNotFoundForUnknownStatusAndReversal() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+
+        mvc.perform(get("/api/switch/authorizations/{transactionId}", transactionId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+        mvc.perform(post("/api/switch/authorizations/{transactionId}/reversal", transactionId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void refusesReversalAfterCaptureWithoutCallingIssuer() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/api/fraud/evaluate"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-CAPTURE",
+                                 "respondedAt":"2026-12-17T10:00:01Z"}
+                                """.formatted(transactionId))));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody(transactionId)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/switch/authorizations/{transactionId}/capture", transactionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CAPTUREE"));
+
+        mvc.perform(post("/api/switch/authorizations/{transactionId}/reversal", transactionId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+
+        issuerStub.verify(0, postRequestedFor(urlEqualTo(
+                "/api/issuer/authorizations/" + transactionId + "/reversal")));
     }
 
     @Test
