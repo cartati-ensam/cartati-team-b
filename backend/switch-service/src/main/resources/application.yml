@@ -28,6 +28,11 @@ spring:
     serialization:
       write-dates-as-timestamps: false   # ISO 8601
 
+  rabbitmq:
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
 eureka:
   client:
     service-url:
@@ -76,3 +81,13 @@ cartati:
       # Local WireMock uses http://localhost:9003; shared Compose uses fraud-service:8089.
       base-url: ${FRAUD_SERVICE_URL:http://localhost:8089}
       timeout-ms: ${FRAUD_TIMEOUT_MS:300}
+
+  clearing:
+      currency: MAD
+      access-token: ${CLEARING_ACCESS_TOKEN:}
+      outbox:
+        enabled: true
+        poll-ms: 2000
+      schedule:
+        enabled: ${CLEARING_SCHEDULE_ENABLED:true}   # génère la veille (UTC) à 00:05
+        cron: "0 5 0 * * *"
