@@ -147,7 +147,7 @@ public class SwitchAuthorizationService {
                 try {
                     fraudResponse = fraudClient.evaluate(fraudRequest);
                 } catch (RestClientException exception) {
-                    LOG.warn("fraud-service unavailable; refusing transaction");
+                    LOG.warn("fraud-service unavailable; refusing transaction", exception);
                     journal.completeTransaction(request.transactionId(), TransactionStatus.REFUSEE,
                             RefusalCode.BANQUE_INDISPONIBLE, null, Instant.now());
                     return refused(request, RefusalCode.BANQUE_INDISPONIBLE, maskedPan);

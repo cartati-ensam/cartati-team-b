@@ -99,7 +99,15 @@ public class IssuerClient {
         if (faultSnapshot.enabled(FaultType.MESSAGE_DUPLIQUE)) {
             // The same request and transactionId are deliberately sent twice. CFL-89 on the
             // issuer side owns debit idempotency; the switch returns the first response.
-            executeAuthorization(route, request);
+            try {
+                executeAuthorization(route, request);
+            } catch (RuntimeException duplicateException) {
+                // Duplicate send is a fault-injection action; do not turn the original
+                // issuer decision into a refusal.
+                org.slf4j.LoggerFactory.getLogger(IssuerClient.class)
+                        .warn("fault=MESSAGE_DUPLIQUE duplicate issuer call failed for tx={}: {}",
+                                request.transactionId(), duplicateException.getMessage());
+            }
         }
 
         if (faultSnapshot.enabled(FaultType.REPONSE_PERDUE)) {

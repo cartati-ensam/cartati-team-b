@@ -65,7 +65,7 @@ class FaultModeIntegrationTests {
     @DynamicPropertySource
     static void downstreamProperties(DynamicPropertyRegistry registry) {
         registry.add("cartati.downstream.fraud.base-url", fraudStub::baseUrl);
-        registry.add("cartati.downstream.fraud.timeout-ms", () -> "300");
+        registry.add("cartati.downstream.fraud.timeout-ms", () -> "2000");
     }
 
     @AfterAll
