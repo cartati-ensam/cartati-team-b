@@ -97,6 +97,13 @@ public class TransactionJournalService {
         return transactionRepository.findById(transactionId);
     }
 
+    /** Locks the payment row while a refund checks the captured amount and routes the call. */
+    @Transactional
+    public java.util.Optional<SwitchTransactionEntity> findTransactionForUpdate(UUID transactionId) {
+        Objects.requireNonNull(transactionId, "transactionId");
+        return transactionRepository.findByIdForUpdate(transactionId);
+    }
+
     /**
      * Atomically marks an authorized payment as captured. A retry after the first successful
      * update reads the already-captured row and returns it unchanged.
