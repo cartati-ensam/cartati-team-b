@@ -19,4 +19,10 @@ public interface FraudEventRepository extends JpaRepository<FraudEvent, Long> {
         + "where e.panHash = :panHash and e.decision = com.cartati.fraud.detection.domain.Decision.ALLOW")
     Double averageAllowedAmount(@Param("panHash") String panHash);
 
+    /** Total des montants ALLOW d'une carte depuis une date. Utilise l'index (pan_hash, created_at). */
+    @Query("select coalesce(sum(e.amountCents), 0L) from FraudEvent e "
+        + "where e.panHash = :panHash and e.decision = com.cartati.fraud.detection.domain.Decision.ALLOW "
+        + "and e.createdAt >= :since")
+    long sumAllowedAmountSince(@Param("panHash") String panHash, @Param("since") Instant since);
+
 }
