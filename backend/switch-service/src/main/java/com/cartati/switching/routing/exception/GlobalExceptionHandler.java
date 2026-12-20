@@ -48,4 +48,47 @@ public class GlobalExceptionHandler {
                         exception.getTransactionId()));
     }
 
+    @ExceptionHandler(InvalidRefundStatusException.class)
+    ResponseEntity<ProblemBody> invalidRefundStatus(InvalidRefundStatusException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new ProblemBody(
+                        "https://cartati/errors/invalid-status-transition",
+                        "Remboursement impossible",
+                        HttpStatus.CONFLICT.value(),
+                        exception.getMessage(),
+                        "INVALID_STATUS_TRANSITION",
+                        exception.getTransactionId()));
+    }
+
+    @ExceptionHandler(RefundExceedsPaymentException.class)
+    ResponseEntity<ProblemBody> refundExceedsPayment(RefundExceedsPaymentException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new ProblemBody(
+                        "https://cartati/errors/refund-exceeds-payment",
+                        "Remboursement trop élevé",
+                        HttpStatus.CONFLICT.value(),
+                        exception.getMessage(),
+                        "REFUND_EXCEEDS_PAYMENT",
+                        exception.getTransactionId()));
+    }
+
+    @ExceptionHandler(IssuerRefundRejectedException.class)
+    ResponseEntity<ProblemBody> issuerRefundRejected(IssuerRefundRejectedException exception) {
+        HttpStatus status = HttpStatus.resolve(exception.getStatus());
+        if (status == null || !status.isError()) {
+            status = HttpStatus.CONFLICT;
+        }
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new ProblemBody(
+                        "https://cartati/errors/" + exception.getCode().toLowerCase().replace('_', '-'),
+                        "Remboursement refusé par l'émetteur",
+                        status.value(),
+                        exception.getMessage(),
+                        exception.getCode(),
+                        exception.getTransactionId()));
+    }
+
 }

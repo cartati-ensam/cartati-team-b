@@ -4,15 +4,22 @@ import com.cartati.common.logging.TransactionIdMdcFilter;
 import com.cartati.switching.routing.dto.AuthorizationRequest;
 import com.cartati.switching.routing.dto.AuthorizationResponse;
 import com.cartati.switching.routing.dto.FaultType;
+import com.cartati.switching.routing.dto.IssuerRefundResponse;
+import com.cartati.switching.routing.dto.RefundRequest;
+import com.cartati.switching.routing.exception.IssuerRefundRejectedException;
 import com.cartati.switching.routing.exception.IssuerAuthorizationTimeoutException;
+import com.cartati.switching.routing.exception.IssuerRefundTimeoutException;
 import com.cartati.switching.routing.service.IssuerRoute;
 import com.cartati.switching.routing.service.FaultModeService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreaker;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.net.SocketTimeoutException;
 import java.time.Duration;
@@ -28,11 +35,14 @@ public class IssuerClient {
 
     private final CircuitBreaker issuerCircuitBreaker;
     private final FaultModeService faultModeService;
+    private final ObjectMapper objectMapper;
 
     public IssuerClient(CircuitBreakerFactory<?, ?> circuitBreakerFactory,
-                        FaultModeService faultModeService) {
+                        FaultModeService faultModeService,
+                        ObjectMapper objectMapper) {
         this.issuerCircuitBreaker = circuitBreakerFactory.create(ISSUER_CIRCUIT);
         this.faultModeService = faultModeService;
+        this.objectMapper = objectMapper;
     }
 
     public AuthorizationResponse authorize(IssuerRoute route, AuthorizationRequest request) {
@@ -121,6 +131,38 @@ public class IssuerClient {
         return Objects.requireNonNull(response, "issuer-service returned an empty reversal response");
     }
 
+    /** Routes a refund to the issuer without changing refundId or transactionId. */
+    public IssuerRefundResponse refund(IssuerRoute route, RefundRequest request) {
+        Objects.requireNonNull(route, "route");
+        Objects.requireNonNull(request, "request");
+
+        try {
+            return issuerCircuitBreaker.run(
+                    () -> executeRefund(route, request),
+                    failure -> {
+                        if (failure instanceof IssuerRefundRejectedException rejected) {
+                            throw rejected;
+                        }
+                        if (isTimeout(failure)) {
+                            throw new IssuerRefundTimeoutException(
+                                    "issuer-service refund exceeded the switch timeout", failure);
+                        }
+                        throw new RestClientException(
+                                "issuer-service refund unavailable through circuit breaker", failure);
+                    });
+        } catch (IssuerRefundTimeoutException exception) {
+            throw exception;
+        } catch (IssuerRefundRejectedException exception) {
+            throw exception;
+        } catch (RestClientException exception) {
+            if (isTimeout(exception)) {
+                throw new IssuerRefundTimeoutException(
+                        "issuer-service refund exceeded the switch timeout", exception);
+            }
+            throw exception;
+        }
+    }
+
     private AuthorizationResponse executeAuthorization(IssuerRoute route, AuthorizationRequest request) {
         RestClient restClient = RestClient.builder()
                 .baseUrl(route.baseUrl())
@@ -135,6 +177,41 @@ public class IssuerClient {
                 .retrieve()
                 .body(AuthorizationResponse.class);
         return Objects.requireNonNull(response, "issuer-service returned an empty response");
+    }
+
+    private IssuerRefundResponse executeRefund(IssuerRoute route, RefundRequest request) {
+        RestClient restClient = RestClient.builder()
+                .baseUrl(route.baseUrl())
+                .requestFactory(requestFactory(route.timeoutMs()))
+                .build();
+
+        try {
+            IssuerRefundResponse response = restClient.post()
+                    .uri("/api/issuer/refunds")
+                    .header(TransactionIdMdcFilter.HEADER, request.transactionId().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(request)
+                    .retrieve()
+                    .body(IssuerRefundResponse.class);
+            return Objects.requireNonNull(response, "issuer-service returned an empty refund response");
+        } catch (RestClientResponseException exception) {
+            String code = problemCode(exception);
+            if (code != null) {
+                throw new IssuerRefundRejectedException(
+                        exception.getStatusCode().value(), code, request.transactionId(), exception);
+            }
+            throw exception;
+        }
+    }
+
+    private String problemCode(RestClientResponseException exception) {
+        try {
+            JsonNode body = objectMapper.readTree(exception.getResponseBodyAsString());
+            String code = body.path("code").asText(null);
+            return code == null || code.isBlank() ? null : code;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static org.springframework.http.client.ClientHttpRequestFactory requestFactory(int timeoutMs) {

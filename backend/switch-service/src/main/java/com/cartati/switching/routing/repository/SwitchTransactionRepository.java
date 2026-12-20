@@ -3,6 +3,7 @@ package com.cartati.switching.routing.repository;
 import com.cartati.common.status.TransactionStatus;
 import com.cartati.switching.routing.domain.SwitchTransactionEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -11,7 +12,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import jakarta.persistence.LockModeType;
+
 public interface SwitchTransactionRepository extends JpaRepository<SwitchTransactionEntity, UUID> {
+
+    /** Serializes refunds for one payment so two partial refunds cannot exceed its amount. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from SwitchTransactionEntity t where t.transactionId = :transactionId")
+    java.util.Optional<SwitchTransactionEntity> findByIdForUpdate(
+            @Param("transactionId") UUID transactionId);
 
     /**
      * Claims a transaction row without a read-then-insert race. The database decides which
