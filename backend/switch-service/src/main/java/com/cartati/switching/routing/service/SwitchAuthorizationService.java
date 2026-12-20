@@ -14,7 +14,9 @@ import com.cartati.switching.routing.dto.FraudEvaluationRequest;
 import com.cartati.switching.routing.dto.FraudEvaluationResponse;
 import com.cartati.switching.routing.exception.IssuerAuthorizationTimeoutException;
 import com.cartati.switching.routing.exception.IdempotencyConflictException;
+import com.cartati.switching.routing.exception.InvalidStatusTransitionException;
 import com.cartati.switching.routing.exception.UnknownBinException;
+import com.cartati.switching.routing.exception.UnknownTransactionException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
@@ -199,6 +201,65 @@ public class SwitchAuthorizationService {
         }
     }
 
+    /** Returns the current journal state without calling fraud-service or issuer-service. */
+    public AuthorizationResponse getAuthorizationStatus(java.util.UUID transactionId) {
+        Objects.requireNonNull(transactionId, "transactionId");
+        try (var ignored = TransactionMdc.open(transactionId)) {
+            SwitchTransactionEntity transaction = journal.findTransaction(transactionId)
+                    .orElseThrow(() -> new UnknownTransactionException(transactionId));
+            journal.recordMessage(transactionId, MessageDirection.INBOUND,
+                    "authorization.status.request", "acquirer", statusPayload(transactionId), null);
+            AuthorizationResponse response = replay(transaction);
+            journal.recordMessage(transactionId, MessageDirection.OUTBOUND,
+                    "authorization.status.response", "acquirer", objectMapper.valueToTree(response), null);
+            return response;
+        }
+    }
+
+    /**
+     * Cancels a payment before capture. The issuer call is protected by the reversal journal,
+     * so an acquirer retry after a successful reversal does not release the hold twice.
+     */
+    public AuthorizationResponse reverse(java.util.UUID transactionId) {
+        Objects.requireNonNull(transactionId, "transactionId");
+        try (var ignored = TransactionMdc.open(transactionId)) {
+            SwitchTransactionEntity transaction = journal.findTransaction(transactionId)
+                    .orElseThrow(() -> new UnknownTransactionException(transactionId));
+            journal.recordMessage(transactionId, MessageDirection.INBOUND,
+                    "reversal.request", "acquirer", statusPayload(transactionId), null);
+
+            if (transaction.getStatus() == TransactionStatus.ANNULEE) {
+                AuthorizationResponse response = replay(transaction);
+                journal.recordMessage(transactionId, MessageDirection.OUTBOUND,
+                        "reversal.response", "acquirer", objectMapper.valueToTree(response), null);
+                return response;
+            }
+            if (!isReversibleStatus(transaction.getStatus())) {
+                journal.recordMessage(transactionId, MessageDirection.OUTBOUND,
+                        "reversal.error", "acquirer", errorPayload("INVALID_STATUS_TRANSITION"), null);
+                throw new InvalidStatusTransitionException(transactionId, transaction.getStatus());
+            }
+
+            IssuerRoute route = binRoutingService.findActiveRouteByIssuerId(transaction.getIssuerId())
+                    .orElseThrow(() -> new RestClientException(
+                            "No active issuer route for transactionId " + transactionId));
+            AuthorizationResponse issuerResponse = reversalService.reverseFromAcquirer(route, transactionId);
+            Instant respondedAt = issuerResponse.respondedAt() == null
+                    ? Instant.now() : issuerResponse.respondedAt();
+            String authorizationCode = issuerResponse.authorizationCode() == null
+                    ? transaction.getAuthorizationCode() : issuerResponse.authorizationCode();
+            AuthorizationResponse response = new AuthorizationResponse(
+                    transactionId, TransactionStatus.ANNULEE, null, authorizationCode,
+                    transaction.getPanMasked(), respondedAt);
+
+            journal.completeTransaction(transactionId, TransactionStatus.ANNULEE, null,
+                    transaction.getFraudDecision(), authorizationCode, respondedAt);
+            journal.recordMessage(transactionId, MessageDirection.OUTBOUND,
+                    "reversal.response", "acquirer", objectMapper.valueToTree(response), null);
+            return response;
+        }
+    }
+
     private SwitchTransactionEntity awaitIfInProgress(SwitchTransactionEntity transaction) {
         if (transaction.getResponseAt() == null) {
             LOG.info("duplicate transaction is still processing; waiting for stored response");
@@ -215,10 +276,14 @@ public class SwitchAuthorizationService {
     }
 
     private AuthorizationResponse replay(SwitchTransactionEntity transaction, AuthorizationRequest request) {
+        return replay(transaction);
+    }
+
+    private AuthorizationResponse replay(SwitchTransactionEntity transaction) {
         Instant responseAt = transaction.getResponseAt() == null
                 ? transaction.getRequestAt() : transaction.getResponseAt();
         return new AuthorizationResponse(
-                request.transactionId(), transaction.getStatus(), transaction.getRefusalCode(),
+                transaction.getTransactionId(), transaction.getStatus(), transaction.getRefusalCode(),
                 transaction.getAuthorizationCode(), transaction.getPanMasked(), responseAt);
     }
 
@@ -292,6 +357,20 @@ public class SwitchAuthorizationService {
         safePayload.put("currency", fraudRequest.currency());
         safePayload.put("country", fraudRequest.country());
         return safePayload;
+    }
+
+    private ObjectNode statusPayload(java.util.UUID transactionId) {
+        return objectMapper.createObjectNode().put("transactionId", transactionId.toString());
+    }
+
+    private ObjectNode errorPayload(String code) {
+        return objectMapper.createObjectNode().put("code", code);
+    }
+
+    private boolean isReversibleStatus(TransactionStatus status) {
+        return status == TransactionStatus.EN_ATTENTE
+                || status == TransactionStatus.OTP_REQUIRED
+                || status == TransactionStatus.AUTORISEE;
     }
 
     private String panHash(String pan) {

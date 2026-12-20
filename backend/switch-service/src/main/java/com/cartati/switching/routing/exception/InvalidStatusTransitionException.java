@@ -10,7 +10,7 @@ public final class InvalidStatusTransitionException extends RuntimeException {
     private final TransactionStatus currentStatus;
 
     public InvalidStatusTransitionException(UUID transactionId, TransactionStatus currentStatus) {
-        super("Cannot capture transaction " + transactionId + " from status " + currentStatus);
+        super("Invalid status transition for transaction " + transactionId + " from status " + currentStatus);
         this.transactionId = transactionId;
         this.currentStatus = currentStatus;
     }

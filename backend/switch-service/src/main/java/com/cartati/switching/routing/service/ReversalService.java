@@ -20,6 +20,7 @@ import java.util.UUID;
 public class ReversalService {
 
     private static final String TIMEOUT_REASON = "AUTHORIZATION_TIMEOUT";
+    private static final String ACQUIRER_REASON = "ACQUIRER_REQUEST";
 
     private final IssuerClient issuerClient;
     private final ReversalRepository reversalRepository;
@@ -83,6 +84,42 @@ public class ReversalService {
                 : lastFailure;
     }
 
+    /** Sends the public acquirer reversal once; the acquirer owns transport retries. */
+    public AuthorizationResponse reverseFromAcquirer(IssuerRoute route, UUID transactionId) {
+        ReversalEntity reversal = reversalRepository.findByTransactionId(transactionId)
+                .orElseGet(() -> reversalRepository.save(new ReversalEntity(
+                        UUID.randomUUID(), transactionId, ACQUIRER_REASON, Instant.now())));
+
+        if (reversal.getStatus() == ReversalStatus.CONFIRMED) {
+            return new AuthorizationResponse(transactionId, com.cartati.common.status.TransactionStatus.ANNULEE,
+                    null, null, null, Instant.now());
+        }
+
+        int attempt = reversal.getAttempts() + 1;
+        reversal.setAttempts(attempt);
+        reversal.setStatus(ReversalStatus.SENT);
+        reversalRepository.save(reversal);
+        long started = System.nanoTime();
+        journal.recordMessage(transactionId, MessageDirection.OUTBOUND,
+                "reversal.request", "issuer", reversalPayload(transactionId, attempt, ACQUIRER_REASON), null);
+        try {
+            AuthorizationResponse response = issuerClient.reverse(route, transactionId);
+            journal.recordMessage(transactionId, MessageDirection.INBOUND,
+                    "reversal.response", "issuer", objectMapper.valueToTree(response),
+                    elapsedMs(started));
+            reversal.setStatus(ReversalStatus.CONFIRMED);
+            reversalRepository.save(reversal);
+            return response;
+        } catch (RestClientException exception) {
+            journal.recordMessage(transactionId, MessageDirection.INBOUND,
+                    "reversal.failure", "issuer", failurePayload(transactionId, attempt, ACQUIRER_REASON),
+                    elapsedMs(started));
+            reversal.setStatus(ReversalStatus.FAILED);
+            reversalRepository.save(reversal);
+            throw exception;
+        }
+    }
+
     private void pauseBeforeRetry(ReversalEntity reversal, UUID transactionId) {
         try {
             Thread.sleep(properties.retryDelay().toMillis());
@@ -96,15 +133,23 @@ public class ReversalService {
     }
 
     private ObjectNode reversalPayload(UUID transactionId, int attempt) {
+        return reversalPayload(transactionId, attempt, TIMEOUT_REASON);
+    }
+
+    private ObjectNode reversalPayload(UUID transactionId, int attempt, String reason) {
         ObjectNode payload = objectMapper.createObjectNode();
         payload.put("transactionId", transactionId.toString());
-        payload.put("reason", TIMEOUT_REASON);
+        payload.put("reason", reason);
         payload.put("attempt", attempt);
         return payload;
     }
 
     private ObjectNode failurePayload(UUID transactionId, int attempt) {
-        ObjectNode payload = reversalPayload(transactionId, attempt);
+        return failurePayload(transactionId, attempt, TIMEOUT_REASON);
+    }
+
+    private ObjectNode failurePayload(UUID transactionId, int attempt, String reason) {
+        ObjectNode payload = reversalPayload(transactionId, attempt, reason);
         payload.put("status", "DOWNSTREAM_ERROR");
         return payload;
     }

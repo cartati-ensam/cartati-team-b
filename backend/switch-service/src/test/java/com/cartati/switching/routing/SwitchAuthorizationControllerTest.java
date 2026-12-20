@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -62,6 +63,36 @@ class SwitchAuthorizationControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(transactionId).replace("4970101234561234", "497010")))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void exposesTheReadOnlyTransactionStatusEndpoint() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        when(authorizations.getAuthorizationStatus(transactionId)).thenReturn(new AuthorizationResponse(
+                transactionId, TransactionStatus.OTP_REQUIRED, null, null,
+                "497010******1234", Instant.parse("2026-12-17T10:00:01Z")));
+
+        mvc.perform(get("/api/switch/authorizations/{transactionId}", transactionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+
+        verify(authorizations).getAuthorizationStatus(transactionId);
+    }
+
+    @Test
+    void exposesThePublicReversalEndpoint() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        when(authorizations.reverse(transactionId)).thenReturn(new AuthorizationResponse(
+                transactionId, TransactionStatus.ANNULEE, null, null,
+                "497010******1234", Instant.parse("2026-12-17T10:00:01Z")));
+
+        mvc.perform(post("/api/switch/authorizations/{transactionId}/reversal", transactionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId.toString()))
+                .andExpect(jsonPath("$.status").value("ANNULEE"));
+
+        verify(authorizations).reverse(transactionId);
     }
 
     private static String body(UUID transactionId) {
