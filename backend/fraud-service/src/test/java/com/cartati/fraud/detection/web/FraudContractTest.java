@@ -129,4 +129,33 @@ class FraudContractTest {
             .andExpect(status().isNotFound())
             .andExpect(openApi().isValid(VALIDATOR));
     }
+
+    @Test
+    void cumulativeDenyMatchesContract() throws Exception {
+        String hash = newHash();
+        evaluate(UUID.randomUUID(), hash, 200_000);
+        evaluate(UUID.randomUUID(), hash, 200_000);
+        evaluate(UUID.randomUUID(), hash, 200_000)
+            .andExpect(jsonPath("$.reason").value("CUMULATIVE_AMOUNT_EXCEEDED"))
+            .andExpect(openApi().isValid(VALIDATOR));
+    }
+
+    @Test
+    void riskScoreDenyMatchesContract() throws Exception {
+        String country = """
+                {"code":"COUNTRY_DEFAULT","ruleType":"COUNTRY","enabled":true,"params":{"allowedCountries":%s}}""";
+        try {
+            mvc.perform(put("/api/fraud/rules").contentType(MediaType.APPLICATION_JSON).content(country.formatted("[\"FR\"]")))
+                .andExpect(status().isOk());
+            String hash = newHash();
+            for (int i = 0; i < 3; i++) evaluate(UUID.randomUUID(), hash, 1000);
+            mvc.perform(post("/api/fraud/evaluate").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"transactionId":"%s","panHash":"%s","amountMinor":5000,"currency":"MAD","country":"FR"}"""
+                    .formatted(UUID.randomUUID(), hash)))
+                .andExpect(jsonPath("$.reason").value("RISK_SCORE_HIGH"))
+                .andExpect(openApi().isValid(VALIDATOR));
+        } finally {
+            mvc.perform(put("/api/fraud/rules").contentType(MediaType.APPLICATION_JSON).content(country.formatted("[]")));
+        }
+    }
 }
