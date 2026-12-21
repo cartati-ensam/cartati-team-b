@@ -1,3 +1,8 @@
+spring:
+  flyway:
+    placeholders:
+      issuerBaseUrl: http://issuer-service:8087
+
 cartati:
   # Test-only key: Base64 encoding of 32 bytes. Never use this value outside tests.
   pan-hash-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
