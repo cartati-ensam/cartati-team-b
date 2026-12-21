@@ -143,6 +143,58 @@ class SwitchAuthorizationFlowIntegrationTest {
     }
 
     @Test
+    void routesPrepaidAndVirtualAuthorizationsToTheSameIssuer() throws Exception {
+        UUID issuerId = UUID.randomUUID();
+        insertIssuerAndRoute(issuerId, "497010");
+        insertRoute("497011", issuerId);
+        insertRoute("497012", issuerId);
+
+        UUID prepaidTransactionId = UUID.randomUUID();
+        UUID virtualTransactionId = UUID.randomUUID();
+        String prepaidPan = "4970111234561234";
+        String virtualPan = "4970121234561233";
+
+        stubAllowedFraud(prepaidTransactionId);
+        stubAllowedFraud(virtualTransactionId);
+        stubIssuerAuthorization(prepaidTransactionId, "497011******1234");
+        stubIssuerAuthorization(virtualTransactionId, "497012******1233");
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBodyForPan(prepaidTransactionId, prepaidPan)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(prepaidTransactionId.toString()))
+                .andExpect(jsonPath("$.status").value("AUTORISEE"));
+
+        mvc.perform(post("/api/switch/authorizations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBodyForPan(virtualTransactionId, virtualPan)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(virtualTransactionId.toString()))
+                .andExpect(jsonPath("$.status").value("AUTORISEE"));
+
+        issuerStub.verify(postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.pan", equalTo(prepaidPan))));
+        issuerStub.verify(postRequestedFor(urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.pan", equalTo(virtualPan))));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT issuer_id FROM switch_transactions WHERE transaction_id = ?",
+                UUID.class, prepaidTransactionId)).isEqualTo(issuerId);
+        assertThat(jdbc.queryForObject(
+                "SELECT issuer_id FROM switch_transactions WHERE transaction_id = ?",
+                UUID.class, virtualTransactionId)).isEqualTo(issuerId);
+
+        String journal = jdbc.queryForObject(
+                "SELECT string_agg(payload_masked::text, ' ') FROM switch_messages "
+                        + "WHERE transaction_id IN (?, ?)",
+                String.class, prepaidTransactionId, virtualTransactionId);
+        assertThat(journal)
+                .doesNotContain(prepaidPan, virtualPan)
+                .contains("497011******1234", "497012******1233");
+    }
+
+    @Test
     void exposesStatusAndReversesAnAuthorizedTransactionIdempotently() throws Exception {
         UUID transactionId = UUID.randomUUID();
         UUID issuerId = UUID.randomUUID();
@@ -704,18 +756,55 @@ class SwitchAuthorizationFlowIntegrationTest {
         jdbc.update("INSERT INTO bin_routes (bin_prefix, issuer_id) VALUES (?, ?)", bin, issuerId);
     }
 
+    private void insertRoute(String bin, UUID issuerId) {
+        jdbc.update("INSERT INTO bin_routes (bin_prefix, issuer_id) VALUES (?, ?)", bin, issuerId);
+    }
+
+    private void stubAllowedFraud(UUID transactionId) {
+        fraudStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/fraud/evaluate"))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString())))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","decision":"ALLOW","reason":"NO_RULE_MATCH"}
+                                """.formatted(transactionId))));
+    }
+
+    private void stubIssuerAuthorization(UUID transactionId, String maskedPan) {
+        issuerStub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(
+                        urlEqualTo("/api/issuer/authorizations"))
+                .withRequestBody(matchingJsonPath("$.transactionId", equalTo(transactionId.toString())))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"transactionId":"%s","status":"AUTORISEE","authorizationCode":"AUTH-%s",
+                                 "maskedPan":"%s","respondedAt":"2026-12-21T10:00:01Z"}
+                                """.formatted(transactionId, transactionId.toString().substring(0, 8), maskedPan))));
+    }
+
     private static String requestBody(UUID transactionId) {
-        return requestBody(transactionId, null);
+        return requestBody(transactionId, "4970101234561234", null);
     }
 
     private static String requestBody(UUID transactionId, String otp) {
+        return requestBody(transactionId, "4970101234561234", otp);
+    }
+
+    private static String requestBodyForPan(UUID transactionId, String pan) {
+        return requestBody(transactionId, pan, null);
+    }
+
+    private static String requestBody(UUID transactionId, String pan, String otp) {
         String otpField = otp == null ? "" : "\"otp\": \"%s\",\n                  ".formatted(otp);
         return """
                 {
                   "transactionId": "%s",
                   "amountMinor": 1250,
                   "currency": "MAD",
-                  "pan": "4970101234561234",
+                  "pan": "%s",
                   "expiry": "12/27",
                   "cvv": "123",
                   %s"channel": "TERMINAL",
@@ -723,6 +812,6 @@ class SwitchAuthorizationFlowIntegrationTest {
                   "merchantCountry": "MA",
                   "requestedAt": "2026-12-17T10:00:00Z"
                 }
-                """.formatted(transactionId, otpField);
+                """.formatted(transactionId, pan, otpField);
     }
 }

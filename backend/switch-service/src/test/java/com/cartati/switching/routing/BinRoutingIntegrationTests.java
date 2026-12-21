@@ -54,6 +54,22 @@ class BinRoutingIntegrationTests {
     }
 
     @Test
+    void routesPrepaidAndVirtualBinsToTheSameIssuerAsTheClassicBin() {
+        UUID issuerId = insertIssuer("team-c-issuer", "http://issuer-service:8087", true);
+        insertRoute("497010", issuerId, true);
+        insertRoute("497011", issuerId, true);
+        insertRoute("497012", issuerId, true);
+
+        var prepaidRoute = routingService.route("497011");
+        var virtualRoute = routingService.route("497012");
+
+        assertThat(prepaidRoute.issuerId()).isEqualTo(issuerId);
+        assertThat(prepaidRoute.baseUrl()).isEqualTo("http://issuer-service:8087");
+        assertThat(virtualRoute.issuerId()).isEqualTo(issuerId);
+        assertThat(virtualRoute.baseUrl()).isEqualTo("http://issuer-service:8087");
+    }
+
+    @Test
     void refusesAnUnknownBinWithCarteInconnue() {
         assertThatThrownBy(() -> routingService.route("497999"))
                 .isInstanceOf(UnknownBinException.class)
