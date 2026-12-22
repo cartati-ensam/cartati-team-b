@@ -10,7 +10,11 @@ public record ClearingProperties(
     @DefaultValue Events events,
     @DefaultValue Outbox outbox) {
 
-    public record Events(@DefaultValue("cartati.events") String exchange) {}
+    /**
+     * "clearing" is the exchange named in contracts/events/clearing.file.ready.schema.json and the one
+     * issuer-service binds its queue to. Any other name and the event is never routed to reconciliation.
+     */
+    public record Events(@DefaultValue("clearing") String exchange) {}
 
     public record Outbox(@DefaultValue("true") boolean enabled, @DefaultValue("2000") long pollMs) {}
 }
