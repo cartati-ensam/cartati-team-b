@@ -20,6 +20,7 @@ spring:
       hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
+    out-of-order: true   # detection V1..V99 may be added after token V100 (ADR-0004), e.g. V5 from CFL-99
     # One folder per module: detection V1..V99, token V100 and up (no number collision)
     locations: classpath:db/migration/detection,classpath:db/migration/token
   jackson:

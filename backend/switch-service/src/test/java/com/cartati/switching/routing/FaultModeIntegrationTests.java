@@ -65,7 +65,9 @@ class FaultModeIntegrationTests {
     @DynamicPropertySource
     static void downstreamProperties(DynamicPropertyRegistry registry) {
         registry.add("cartati.downstream.fraud.base-url", fraudStub::baseUrl);
-        registry.add("cartati.downstream.fraud.timeout-ms", () -> "300");
+        // Fault modes are tested here, not the fraud timeout (SwitchAuthorizationFlowIntegrationTest does that):
+        // a generous budget keeps the first, cold call to the WireMock fraud stub from becoming a refusal.
+        registry.add("cartati.downstream.fraud.timeout-ms", () -> "2000");
     }
 
     @AfterAll

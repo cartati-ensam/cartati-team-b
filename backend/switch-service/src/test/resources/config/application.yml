@@ -1,3 +1,6 @@
+# Test overrides only. This file lives in config/ so it is loaded ON TOP of src/main/resources/application.yml
+# instead of replacing it: tests then run with the real settings (ddl-auto=validate, Flyway locations,
+# out-of-order), so a column type that does not match its entity fails CI instead of the deployment.
 cartati:
   # Test-only key: Base64 encoding of 32 bytes. Never use this value outside tests.
   pan-hash-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
