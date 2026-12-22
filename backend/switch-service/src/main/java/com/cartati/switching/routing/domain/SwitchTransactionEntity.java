@@ -9,6 +9,8 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -33,6 +35,8 @@ public class SwitchTransactionEntity {
     @Column(name = "amount_cents", nullable = false)
     private long amountMinor;
 
+    // V7 creates CHAR(3): without this, ddl-auto=validate refuses to start (it expects varchar).
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "currency", nullable = false, length = 3)
     private String currency = "MAD";
 
