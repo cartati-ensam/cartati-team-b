@@ -2,7 +2,11 @@
  * Small dependency-free admin page. Authentication is performed through the
  * gateway; the access token is kept in memory only and never logged.
  */
-const API_ROOT = "http://localhost:8080";
+// Local runs call the local gateway; the deployed page (Vercel) calls the public gateway on the VPS.
+const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
+const API_ROOT = LOCAL_HOSTS.includes(window.location.hostname)
+  ? "http://localhost:8080"
+  : "https://159-173-84-247.sslip.io";
 const faultTypes = ["BANQUE_LENTE", "BANQUE_INDISPONIBLE", "REPONSE_PERDUE", "MESSAGE_DUPLIQUE"];
 let currentPage = 0;
 let totalPages = 0;
