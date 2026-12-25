@@ -26,3 +26,7 @@ npx serve -l 4201 frontend/switch-admin
 Puis ouvrir `http://localhost:4201`. La page appelle directement la gateway sur
 `http://localhost:8080`; aucun proxy de développement n’est utilisé. La gateway
 doit autoriser `http://localhost:4201` dans ses origines CORS.
+
+En ligne (Vercel), la page appelle la gateway publique `https://159-173-84-247.sslip.io`
+(choix fait dans `app.js` selon le nom d’hôte) ; l’adresse Vercel doit être dans
+`CORS_ALLOWED_ORIGINS` sur le serveur.
