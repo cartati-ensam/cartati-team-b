@@ -64,6 +64,7 @@ class CaptureIntegrationTests {
         jdbcTemplate.update("DELETE FROM reversals");
         jdbcTemplate.update("DELETE FROM switch_refunds");
         jdbcTemplate.update("DELETE FROM switch_transactions");
+        jdbcTemplate.update("DELETE FROM bin_routes");
         jdbcTemplate.update("DELETE FROM issuers");
     }
 
