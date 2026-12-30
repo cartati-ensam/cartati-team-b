@@ -43,7 +43,7 @@ public class TokenExceptionHandler {
             HttpStatus s = HttpStatus.valueOf(er.getStatusCode().value());
             return problem(s, s == HttpStatus.NOT_FOUND ? "NOT_FOUND" : "VALIDATION_ERROR", "Requête invalide", s.getReasonPhrase(), null);
         }
-        log.error("unexpected error in token module", ex);   // le message interne n'est jamais renvoyé
+        log.error("unexpected error in token module ({})", ex.getClass().getSimpleName());   // le message interne n'est jamais renvoyé ni loggé
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Erreur interne", "unexpected error", null);
     }
 
