@@ -46,7 +46,7 @@ public class GlobalExceptionHandler {
             String code = s == HttpStatus.NOT_FOUND ? "NOT_FOUND" : "VALIDATION_ERROR";
             return problem(s, code, "Requête invalide", s.getReasonPhrase());
         }
-        log.error("unexpected error", ex);
+        log.error("unexpected error ({})", ex.getClass().getSimpleName());
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Erreur interne", "unexpected error");
     }
 
