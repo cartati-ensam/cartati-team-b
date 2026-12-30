@@ -195,7 +195,7 @@ public class TransactionJournalService {
         Objects.requireNonNull(pollInterval, "pollInterval");
         Instant deadline = Instant.now().plus(timeout);
         entityManager.clear();
-        SwitchTransactionEntity current = findTransaction(transactionId)
+        SwitchTransactionEntity current = transactionRepository.findById(transactionId)
                 .orElseThrow(() -> new IllegalArgumentException("Unknown transactionId"));
         while (current.getResponseAt() == null && Instant.now().isBefore(deadline)) {
             try {
@@ -205,7 +205,7 @@ public class TransactionJournalService {
                 return current;
             }
             entityManager.clear();
-            current = findTransaction(transactionId)
+            current = transactionRepository.findById(transactionId)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown transactionId"));
         }
         return current;
