@@ -23,8 +23,8 @@ public class FraudEventWriter {
     public FraudEvent save(FraudEvent event) {
         FraudEvent saved = events.saveAndFlush(event);       // la violation UNIQUE remonte ici
         if (saved.getDecision() == Decision.ALLOW) {
-            Double avg = events.averageAllowedAmount(saved.getPanHash());
-            long avgCents = (avg == null) ? saved.getAmountCents() : Math.round(avg);
+            Long avg = events.averageAllowedAmount(saved.getPanHash());
+            long avgCents = (avg == null) ? saved.getAmountCents() : avg;
             profiles.upsert(saved.getPanHash(), saved.getCountry(), avgCents);
         }
         return saved;
