@@ -3,120 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Switch Admin — Mode panne et journal</title>
+  <title>Salle de contrôle · CARTATI Switch</title>
+  <meta name="theme-color" content="#0B241B">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231B6B4C'/%3E%3Cpath d='M8 12h14l-4-4M24 20H10l4 4' stroke='%23fff' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main class="container">
-    <section id="login-panel" class="panel login-panel" aria-labelledby="login-title">
-      <div class="panel-heading">
-        <div>
-          <h2 id="login-title">Connexion enseignant</h2>
-          <p>Connectez-vous pour accéder à l’administration du switch.</p>
-        </div>
-      </div>
-      <form id="login-form" class="login-form">
-        <label>
-          Téléphone
-          <input id="phone-number" type="tel" autocomplete="username" required>
-        </label>
-        <label>
-          Mot de passe
-          <input id="password" type="password" autocomplete="current-password" required>
-        </label>
-        <button id="login-button" class="primary" type="submit">Se connecter</button>
-      </form>
-      <div id="login-message" class="message" role="alert" aria-live="polite"></div>
-    </section>
-
-    <div id="admin-content" hidden>
-    <header class="page-header">
+  <!-- Connexion -->
+  <main id="login-panel" class="login">
+    <section class="login-hero">
+      <span class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 9h13l-4-4M19 15H6l4 4"/></svg></span><b>CARTATI</b> Switch</span>
       <div>
-        <p class="eyebrow">CARTATI · Team B · P3</p>
-        <h1>Administration du switch</h1>
-        <p class="subtitle">Contrôle des scénarios de panne et consultation du journal.</p>
+        <h1>Provoquez la panne.<br>Observez la réaction.</h1>
+        <p>L’espace de l’enseignant pour tester la solidité du réseau de paiement.</p>
       </div>
-      <span class="role-badge">ENSEIGNANT</span>
+      <small>Projet pédagogique ENSA · aucune valeur réelle</small>
+    </section>
+    <section class="glass login-card" aria-labelledby="login-title">
+      <h2 id="login-title">Connexion enseignant</h2>
+      <p class="muted">Accédez aux pannes et au journal du switch.</p>
+      <form id="login-form">
+        <label for="phone-number">Numéro de téléphone</label>
+        <input id="phone-number" class="field" type="tel" autocomplete="username" placeholder="06 00 00 00 00" required>
+        <label for="password">Mot de passe</label>
+        <input id="password" class="field" type="password" autocomplete="current-password" required>
+        <div id="login-message" class="message" role="alert"></div>
+        <button id="login-button" class="btn primary" type="submit">Se connecter</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Salle de contrôle -->
+  <main id="admin-content" class="page" hidden>
+    <header class="glass topbar">
+      <span class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 9h13l-4-4M19 15H6l4 4"/></svg></span><b>CARTATI</b> Switch</span>
+      <span class="role">Enseignant</span>
+      <button id="logout" class="btn light" type="button">Se déconnecter</button>
     </header>
 
-    <section class="panel" aria-labelledby="fault-title">
-      <div class="panel-heading">
-        <div>
-          <h2 id="fault-title">Mode panne</h2>
-          <p>Les changements s’appliquent à la prochaine autorisation.</p>
-        </div>
-        <button id="reset-faults" class="secondary" type="button">Désactiver toutes les pannes</button>
+    <section id="hero" class="hero" aria-labelledby="hero-title">
+      <div class="hero-text" role="status">
+        <span id="hero-state" class="state"><i></i><span id="hero-state-text">Chargement…</span></span>
+        <h1 id="hero-title">Salle de contrôle</h1>
+        <p id="hero-detail"></p>
       </div>
-      <div id="faults" class="fault-grid" aria-live="polite"></div>
+      <div class="flow" aria-hidden="true">
+        <div class="node"><svg viewBox="0 0 24 24"><path d="M3 9l1.5-5h15L21 9M4 9v11h16V9M3 9h18"/></svg><b>Acquéreur</b></div>
+        <div class="wire"><span class="go"></span><span class="back"></span></div>
+        <div class="node main"><svg viewBox="0 0 24 24"><path d="M5 9h13l-4-4M19 15H6l4 4"/></svg><b>Switch</b></div>
+        <div id="bank-wire" class="wire"><span class="go"></span><span class="back"></span></div>
+        <div id="bank-node" class="node"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/></svg><b>Banque</b></div>
+      </div>
     </section>
 
-    <section class="panel" aria-labelledby="journal-title">
-      <div class="panel-heading">
+    <section aria-labelledby="fault-title">
+      <div class="heading">
+        <div>
+          <h2 id="fault-title">Pannes</h2>
+          <p class="muted">Un interrupteur agit tout de suite, dès le prochain paiement.</p>
+        </div>
+        <button id="reset-faults" class="btn light" type="button" disabled>Tout désactiver</button>
+      </div>
+      <div id="faults" class="faults"></div>
+    </section>
+
+    <section class="glass journal" aria-labelledby="journal-title">
+      <div class="heading">
         <div>
           <h2 id="journal-title">Journal des transactions</h2>
-          <p>Les données affichées sont celles du contrat, avec PAN masqué.</p>
+          <p class="muted"><span id="journal-count">Chargement…</span></p>
+        </div>
+        <div class="tools">
+          <label class="live"><span class="switch small"><input id="live" type="checkbox" role="switch"><span></span></span>En direct</label>
+          <button id="refresh" class="btn light" type="button">Actualiser</button>
         </div>
       </div>
 
       <form id="journal-filters" class="filters">
-        <label>
-          transactionId
-          <input id="transaction-id" type="text" inputmode="uuid" placeholder="UUID (facultatif)">
-        </label>
-        <label>
-          Statut
-          <select id="status">
-            <option value="">Tous</option>
-            <option>EN_ATTENTE</option>
-            <option>OTP_REQUIRED</option>
-            <option>AUTORISEE</option>
-            <option>REFUSEE</option>
-            <option>ANNULEE</option>
-            <option>CAPTUREE</option>
-            <option>REMBOURSEE</option>
-          </select>
-        </label>
-        <label>
-          Taille
-          <select id="size">
-            <option>10</option>
-            <option selected>20</option>
-            <option>50</option>
-            <option>100</option>
-          </select>
-        </label>
-        <button class="primary" type="submit">Rechercher</button>
+        <div id="status-chips" class="chips" role="group" aria-label="Filtrer par statut"></div>
+        <input id="transaction-id" class="field" type="search" placeholder="Identifiant de transaction complet" aria-label="Identifiant de transaction" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">Rechercher</button>
       </form>
+      <div id="journal-message" class="message" role="alert"></div>
 
-      <div id="journal-message" class="message" role="status" aria-live="polite"></div>
       <div class="table-wrap">
         <table>
           <thead>
-          <tr>
-            <th>Reçue le</th>
-            <th>Transaction</th>
-            <th>PAN masqué</th>
-            <th>Montant</th>
-            <th>Statut</th>
-            <th>Fraude</th>
-            <th>Latence issuer</th>
-            <th>Reversal</th>
-            <th>Panne</th>
-          </tr>
+            <tr><th>Reçue le</th><th>Transaction</th><th>Carte</th><th class="r">Montant</th><th>Statut</th><th>Fraude</th><th class="r">Temps banque</th><th>Reversal</th><th>Panne</th></tr>
           </thead>
           <tbody id="journal-body"></tbody>
         </table>
       </div>
+
       <div class="pagination">
-        <button id="previous-page" class="secondary" type="button">Précédent</button>
-        <span id="page-label">Page 1</span>
-        <button id="next-page" class="secondary" type="button">Suivant</button>
+        <label class="muted">Lignes
+          <select id="size" class="field"><option>10</option><option selected>20</option><option>50</option><option>100</option></select>
+        </label>
+        <div class="pager">
+          <button id="previous-page" class="btn light" type="button" aria-label="Page précédente">‹</button>
+          <span id="page-label">1 / 1</span>
+          <button id="next-page" class="btn light" type="button" aria-label="Page suivante">›</button>
+        </div>
       </div>
     </section>
 
-    <p class="security-note">Accès via le gateway réservé au rôle ENSEIGNANT. Cette page ne demande ni PAN complet, ni CVV, ni OTP.</p>
-    </div>
+    <p class="note">Accès réservé au rôle ENSEIGNANT. Cette page ne reçoit jamais de numéro de carte complet, de CVV ni de code OTP.</p>
   </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>
